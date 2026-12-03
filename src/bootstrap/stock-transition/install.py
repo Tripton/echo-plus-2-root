@@ -30,7 +30,8 @@ from build import (INPUTS, NS65741_8149N_INPUTS, OUTPUTS,
                    check_captured, check_switchroot_elf, patch_mtp_usb,
                    policy_runtime_sha256,
                    replace_once, TCP_ADB_ON, TCP_ADB_OFF,
-                   USB_DISABLE_TRIGGER, USB_INERT_TRIGGER)
+                   USB_BOOT_CONFIG, USB_DISABLE_ACTION,
+                   USB_TRANSITION_ACTION, USB_TRANSITION_CONFIG)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from firmware_profiles import NS65741_8149N, NS6575_8338N, by_name
@@ -127,8 +128,10 @@ def local_preflight(args: argparse.Namespace) -> dict[str, bytes]:
         safe = patch_mtp_usb(replace_once(args.stock_usb_rc.read_bytes(),
                                           TCP_ADB_ON, TCP_ADB_OFF, "stock TCP ADB"))
         preserve = replace_once(args.generic_usb_rc.read_bytes(),
-                                USB_DISABLE_TRIGGER, USB_INERT_TRIGGER,
-                                "generic USB disable trigger")
+                                USB_DISABLE_ACTION, USB_TRANSITION_ACTION,
+                                "transition USB disable action")
+        preserve = replace_once(preserve, USB_BOOT_CONFIG,
+                                USB_TRANSITION_CONFIG, "transition USB boot config")
         if ((args.built_dir / "safe-usb.rc").read_bytes() != safe or
                 (args.built_dir / "preserve-usb.rc").read_bytes() != preserve):
             raise RuntimeError("captured USB edits differ from the built RAM copies")
