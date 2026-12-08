@@ -220,11 +220,13 @@ def detect_llvm(name: str, package: str) -> Path:
     if found:
         candidates.append(Path(found))
     for candidate in candidates:
-        if candidate.is_file() and "23.1.3" in call(candidate, "--version", capture=True):
+        version = (call(candidate, "--version", capture=True)
+                   if candidate.is_file() else "")
+        if re.search(r"\b23\.1\.[0-9]+\b", version):
             # ld.lld may be a symlink to the generic `lld` executable. Its
             # basename selects the Unix linker driver, so preserve the alias.
             return candidate.absolute()
-    raise RuntimeError(f"{name} 23.1.3 missing; install the pinned LLVM/LLD toolchain")
+    raise RuntimeError(f"{name} 23.1.x missing; install the required LLVM/LLD toolchain")
 
 
 def host(args: argparse.Namespace, *, android: bool) -> dict[str, object]:
@@ -347,14 +349,49 @@ def usb_serial_from_cmdline() -> str:
     return serial
 
 
-def stock_usb_serial() -> str:
-    if adb("get-state").strip() != "device":
-        raise RuntimeError("Stock Android USB ADB is not ready")
-    serial = adb("get-serialno").strip()
-    if (not serial or serial != adb("shell", "getprop ro.serialno").strip() or
-            adb("shell", "getprop ro.boot.hardware").strip() != "mt8167"):
-        raise RuntimeError("Stock Android USB identity differs")
-    return serial
+def stock_usb_serial(retry_seconds: int = 90) -> str:
+    """Identify stock Android across brief post-handoff ADB reconnects."""
+    deadline = time.monotonic() + retry_seconds
+    announced = False
+    last_error = "Stock Android USB ADB is not ready"
+    while True:
+        try:
+            transport = adb("get-state").strip()
+            if transport not in ("device", "recovery"):
+                last_error = f"unexpected ADB transport state: {transport or 'empty'}"
+            else:
+                # Recovery adbd can survive the handoff to stock Android. In
+                # that case ADB keeps its old label after system_server starts.
+                serial = (usb_serial_from_cmdline() if transport == "recovery" else
+                          adb("get-serialno").strip())
+                property_serial = adb("shell", "getprop ro.serialno").strip()
+                hardware = adb("shell", "getprop ro.boot.hardware").strip()
+                if serial and property_serial and serial != property_serial:
+                    raise RuntimeError("Stock Android USB identity differs")
+                if hardware and hardware != "mt8167":
+                    raise RuntimeError("Stock Android USB identity differs")
+                if not serial or not property_serial or not hardware:
+                    last_error = "stock Android identity is temporarily incomplete"
+                elif transport == "recovery":
+                    booted = adb("shell", "getprop sys.boot_completed").strip()
+                    system_server = adb("shell", "pidof system_server").strip()
+                    package = adb("shell", "service check package")
+                    if booted == "1" and system_server.isdigit() and "found" in package:
+                        print("STOCK_ANDROID_ON_RECOVERY_ADB_TRANSPORT", flush=True)
+                        return serial
+                    last_error = "recovery ADB transport has not reached stock Android"
+                else:
+                    return serial
+        except subprocess.CalledProcessError as error:
+            last_error = f"adb exited {error.returncode}"
+        if time.monotonic() >= deadline:
+            raise RuntimeError(
+                f"Stock Android USB ADB remained unavailable for {retry_seconds} seconds: "
+                f"{last_error}")
+        if not announced:
+            print(f"STOCK_ADB_RETRY: {last_error}", flush=True)
+            announced = True
+        time.sleep(2)
 
 
 def parse_ioreg_mtk_devices(output: str) -> tuple[str, ...]:
