@@ -1,6 +1,6 @@
 # Echo Plus 2 Root
 
-Root the **Echo Plus (2nd generation), model L9D29R**, on the tested `NS6575/8338N` firmware (device software version `13323244164`, possibly shown with leading zeros in the Alexa app). The first stage uses [MTKClient](https://github.com/bkerler/mtkclient)'s Kamakiri or Kamakiri2 BootROM path to start a temporary recovery from RAM. The second installs an app that uses the Binder use-after-free bug **[CVE-2019-2215](https://projectzero.google/2019/11/bad-binder-android-in-wild-exploit.html)** to regain root after an ordinary cold boot. Amazon's signed kernel still boots. This does not install a custom ROM.
+Root the **Echo Plus (2nd generation), model L9D29R**. The root procedure was tested on `NS6575/8338N` slot A (device software version `13323244164`, possibly shown with leading zeros in the Alexa app) and `NS65751/8888N` slot A. As of **2026-12-29**, 8888N was the newest release tested on this project device. Exact-image paths for `NS6536/2509N`, `NS6541/2965N` and `NS65741/8149N` are prepared for a first device test. Other releases need their own verified image hashes and patch offsets before the root stages can run. The first stage uses [MTKClient](https://github.com/bkerler/mtkclient)'s Kamakiri or Kamakiri2 BootROM path to start a temporary recovery from RAM. The second installs an app that uses the Binder use-after-free bug **[CVE-2019-2215](https://projectzero.google/2019/11/bad-binder-android-in-wild-exploit.html)** to regain root after an ordinary cold boot. Amazon's signed kernel still boots. This does not install a custom ROM.
 
 **Rooting and wiring can cause data loss or device damage. Proceed at your own risk.** The BootROM entry point is fixed in the chip, so a firmware update cannot remove it. If the device still reaches BootROM, stage 1 offers a way back to temporary root. This does not make the Echo unbrickable, and a factory reset cannot repair damaged firmware or hardware.
 
@@ -20,7 +20,7 @@ Connect these contacts to your computer with USB data. Keep the Echo's power sup
 
 I tested the full host workflow on macOS, and the `dump` and `boot` USB stages on Arch Linux ARM in a UTM VM. MTKClient implements Kamakiri and Kamakiri2 as separate BootROM exploit paths. The older Kamakiri USB request failed under Linux usbfs in my tests. Kamakiri2 uses different USB transfers and loaded the same Stage 1 payload. A contributor completed a native Linux x86-64 run with the official LLVM 23.1.3 release build through `dump`, `boot`, `persist`, `verify`, and `configure`.
 
-Install Python 3.11 or newer to run this guide, [uv](https://docs.astral.sh/uv/getting-started/installation/), Git, JDK (`javac` and `keytool`), `zip`, Android SDK Platform 36, Build Tools 36.0.0, NDK 28.2.13676358, Platform Tools, and LLVM Clang/LLD/llvm-objcopy **23.1.3**. Set `ANDROID_SDK_ROOT` if the SDK is outside its usual location.
+Install Python 3.11 or newer to run this guide, [uv](https://docs.astral.sh/uv/getting-started/installation/), Git, JDK (`javac` and `keytool`), `zip`, Android SDK Platform 36, Build Tools 36.0.0, NDK 28.2.13676358, Platform Tools, and LLVM Clang/LLD/llvm-objcopy **23.1.x**. Set `ANDROID_SDK_ROOT` if the SDK is outside its usual location.
 
 Clone the repository and enter it:
 
@@ -67,9 +67,19 @@ python3 echo_plus2.py dump
 
 Keep USB data connected. **Wait until the device search begins.** Then hold **Action** (the button marked with a dot) while supplying power to the Echo. Release it when BootROM is detected. You do not need to hold it during the long capture output.
 
-The command reads the preloader, partition table, and boot images needed for the next step from your Echo. It checks each image and builds the RAM image. This captures only the files needed for the guide, not a full eMMC backup. The command reads eMMC without changing it. It does **not** start Android or provide ADB yet.
+The command reads the preloader, partition table, and active boot images needed for the next step from your Echo. It checks each image and builds the RAM image. This captures only the files needed for the guide, not a full eMMC backup. The command reads eMMC without changing it. It does **not** start Android or provide ADB yet.
 
-If the preloader differs from the supported firmware, `dump` still saves its twice-checked bytes to `local/device/preloader-from-sram.bin`, then stops before accessing eMMC or building a RAM image. If a later image differs, the files read so far remain under `local/device/`, but no RAM image is built.
+The RAM stage reads the active A/B slot and matches its preloader, LK, and boot image to an exact firmware profile. The slot selects the partitions. The image contents select the patch offsets. `NS6536/2509N`, `NS6541/2965N` and `NS65741/8149N` pass offline build checks for either slot, but still need a device boot test. `NS65751/8888N` completed a RAM boot and root ADB check in slot A; slot B still needs a device test. Use the same `boot` command below for each supported profile. If the active slot changes after `dump`, run `dump` again before `boot`.
+
+**If your firmware is not recognized:**
+
+`dump` stops before building a RAM image and keeps the files it managed to read. To collect both boot slots for analysis, run:
+
+```sh
+python3 echo_plus2.py diagnose
+```
+
+Use the same power and Action-button sequence as for `dump`. `diagnose` saves a checked preloader in `local/device/diagnostic-*/`. If the hardware and partition checks pass, it also reads the LK and boot images from both slots. It only reads the device. These files can be used to work out firmware-specific offsets, but that takes manual reverse engineering. There is no RAM image for that firmware until a matching profile is added. If you get stuck, [open an issue](https://github.com/Tripton/echo-plus-2-root/issues) with your software version and I'll help investigate.
 
 To start the temporary root with the prepared RAM image, disconnect power again, keep USB data connected, and run:
 
@@ -87,14 +97,27 @@ Keep the Echo powered on for stage 2. This temporary access disappears at the ne
 
 ## 2. Keep root after a cold boot
 
-**Stage 2 is specific to the checked `NS6575/8338N` firmware and `boot_a` image.** Its kernel addresses come from that image. The capture and build steps reject different images, and the installed app checks the build fingerprint before attempting the exploit. These checks do not establish compatibility with another firmware. Do not run `persist` on a different build.
+**Cold-boot root was verified on `NS6575/8338N` slot A and `NS65751/8888N` slot A.** For `NS6536/2509N`, `NS6541/2965N`, `NS65741/8149N`, or another slot, the installer and kernel targets pass offline checks but have not been run on a device. The installer reads that device's stock system files and checks its build identity, running kernel address, and USB script layout before writing `/data`. A successful experimental RAM boot is not proof of cold-boot root.
 
 To keep root after a normal boot, you need to install the second stage app. It uses CVE-2019-2215 to regain root after a cold boot.
 We use the temporary root session from the previous stage to install a signed app that runs at boot.
+
+This stage also needs your computer's ADB key pair at `~/.android/adbkey` and `~/.android/adbkey.pub`. If neither file exists, create the pair before continuing:
+
+```sh
+mkdir -p ~/.android
+adb keygen ~/.android/adbkey
+adb kill-server
+```
+
+Keep the private key. If only one file exists, restore its matching pair instead of generating a new one.
+
 To install the app, run:
 ```sh
 python3 echo_plus2.py persist
 ```
+
+For another exact image or slot, use the same `persist` command after `boot`. The installer checks the captured image, stock files, system fingerprint, and selected slot before installation. On later boots, the app checks the firmware fingerprint and, for the new profiles, the kernel version before attempting root. If a check fails, inspect the private captures before retrying. Do not substitute offsets from a nearby firmware build.
 
 The first start after a factory reset can take several minutes. Wait for `INSTALL_READY_FOR_COLD_BOOT` before continuing. Keep a backup of `local/device/apk-signing.jks` and `local/device/apk-signing-password.txt`. This installation generates its own signing key; you need the same key to install a later app update without uninstalling it.
 
@@ -119,9 +142,11 @@ The original app allowed only one boot attempt. A stalled boot used it up and le
 Root is just the entry point for your own applications.
 In my case I wanted a robust local voice assistant. The Echo's microphone and speaker are excellent, but Alexa is not required. The next section explains how to connect WiFi and optionally install Kiosk Satellite for a local voice assistant.
 
+The guided WiFi gate, Amazon lockdown, and Kiosk setup below were tested on `NS6575/8338N` slot A and `NS65751/8888N` slot A. The other exact-image profiles are currently limited to the root stages above.
+
 ### Customize WiFi and Kiosk Satellite
 
-The kernel bug is patchable, so an automatic update could remove cold-boot root. The Echo therefore starts with WiFi off. Once the installed app regains root, the helper installs IPv4 and IPv6 output filters and brings WiFi online. Local network traffic is allowed. You can also install Kiosk Satellite as a local voice assistant.
+The kernel bug is patchable, so an automatic update could remove cold-boot root. The Echo therefore starts with WiFi off. Once the installed app regains root, the helper installs IPv4 and IPv6 output filters and brings WiFi online. Local network traffic is allowed. If Kiosk is installed, its remote administration port `2324` and ESPHome API port `6053` are opened to the Echo's private WiFi subnet. You can also install Kiosk Satellite as a local voice assistant.
 
 Edit the commented [config.example.toml](config.example.toml) to choose your WiFi network, Kiosk installation, authenticated WiFi ADB, and Amazon lockdown. Copy it to `local/config.toml` first. Nothing is applied until you run `configure`.
 
@@ -156,9 +181,11 @@ The setup command expects a clean, unconfigured WiFi profile and no earlier gate
 
 ### Add a voice assistant (if Kiosk is installed)
 
-Open the `http://127.0.0.1:...` address printed by `KIOSK_SETUP_READY` in a browser on the connected computer. Kiosk Satellite runs headless on the Plus 2, so the setup wizard is in that browser. Set an admin password, enter your Home Assistant address and a long-lived access token from **Home Assistant Profile → Security**, and enable Voice Satellite with your preferred wake word and voice pipeline. In Kiosk's **Settings → ESPHome**, enable ESPHome and set its API port to **23240** for this stock firmware. Add the discovered device in **Home Assistant → Settings → Devices & services** using the encryption key Kiosk shows. The [Kiosk headless guide](https://github.com/jxlarrea/kiosk-satellite/blob/main/docs/echo-dot.md) explains the same browser workflow.
+Open the `http://127.0.0.1:...` address printed by `KIOSK_SETUP_READY` in a browser on the connected computer. Kiosk Satellite runs headless on the Plus 2, so the setup wizard is in that browser. Set an admin password, enter your Home Assistant address and a long-lived access token from **Home Assistant Profile → Security**, and enable Voice Satellite with your preferred wake word and voice pipeline. Enable **Start on boot** in Kiosk's settings; the headless wizard does not set it automatically. In Kiosk's **Settings → ESPHome**, enable ESPHome and keep its standard API port **6053**. Add the discovered device in **Home Assistant → Settings → Devices & services** using the encryption key Kiosk shows. If Home Assistant still has an ESPHome entry from an earlier Kiosk installation, use its name-conflict **Migrate** option to retain existing entities while updating the port and key. The [Kiosk headless guide](https://github.com/jxlarrea/kiosk-satellite/blob/main/docs/echo-dot.md) explains the same browser workflow.
 
 Before completing Kiosk's wizard, its boot receiver may leave the app idle. Finish the setup before relying on it as a voice satellite after a restart.
+
+On the tested `8888N` Echo, the system clock fell back to an old date after a power cycle. Android's automatic-time setting did not correct it. The local Home Assistant connection worked over HTTP, but HTTPS services may need a separate time-sync solution.
 
 If `configure` stopped after `GATE_STAGE_READY`, do not rerun it on the partly configured device. Check the gate with `python3 echo_plus2.py gate-status --config local/config.toml` while the current boot's short Root window is open (use your own config path if different). If that window has closed, the status command cannot confirm Root again until the next ordinary boot. Kiosk's setup page can still be opened without Root:
 
@@ -171,6 +198,8 @@ This checks the USB identity, grants Kiosk's microphone permission, starts the i
 When `kiosk.install = true`, `configure` also installs two fixed-purpose workers. One restores the installed Kiosk package's microphone permission if Android revokes it. The other reads Action and Mute from the Plus 2's input devices and sends those events only to a local Kiosk plugin. The workers are checked against hashes embedded in the root helper and start after root on each boot. Kiosk itself is not pinned to an APK version or archive hash.
 
 Build and install the [ASR microphone plugin](integrations/asr-mic/README.md) first if you want the native beam direction. It selects the stock source-6 audio path for Kiosk's recorder and verifies that source after reopening the microphone. Then install the [Voice LED plugin](integrations/voice-led/README.md) for listening, mute, volume and beam-direction light patterns, and the [Buttons plugin](integrations/buttons/README.md) for Action and Mute. The optional [Temperature plugin](integrations/temperature/README.md) publishes the stock ambient-temperature estimate to Kiosk and Home Assistant. Install each ZIP in Kiosk's **Settings → Plugin Manager → Developer Tools → Install from ZIP** and enable it there. The installer places the device-side button worker, but the buttons only affect Kiosk after you enable the plugin.
+
+On the tested `8888N` slot A with Kiosk Satellite `2026.12.44`, all four plugins remained enabled after a cold boot. The ASR plugin reported source 6 active, and Home Assistant received beam-index and temperature entities. The device owner also confirmed that a spoken wake word worked after setup.
 
 Kiosk may still warn that its **Hardware buttons** accessibility service is missing. The Echo Buttons plugin uses the separate root button bridge instead. If Action and Mute work through that plugin, leave the accessibility service off to avoid duplicate key events. The installer grants Kiosk's microphone permission. For other optional features, check Kiosk's **Device → Permissions Manager** and grant only the permissions those features need.
 
@@ -186,6 +215,28 @@ adb -s 192.168.1.42:5555 shell 'content read --uri content://me.jxl.kiosk_satell
 Wait for `Kiosk Satellite update helper started`, then check **Device → Optional update helper** in Kiosk's web interface. It should report **Ready**. Use Kiosk's own **Install** button for the available release. Kiosk downloads the APK and performs the update. On the tested Plus 2, this updated Kiosk Satellite from 2026.11.5 to 2026.11.7 without a physical confirmation. The existing Home Assistant connection and Echo plugins were still present afterward, and the voice assistant answered again.
 
 The helper survives a Kiosk app restart and self-update, but stops when the Echo reboots. Run the second command again before the next app update after a device reboot.
+
+## Firmware recovery from an owner dump
+
+The normal CLI can capture this Echo's current boot data, select a full OTA,
+check a plan, then write the inactive slot:
+
+```sh
+python3 echo_plus2.py recover-firmware capture
+python3 echo_plus2.py recover-firmware plan --release NS65751-8888N
+python3 echo_plus2.py recover-firmware apply --release NS65751-8888N
+```
+
+For `capture`, wait for `WAIT_FOR_BOOTROM`, hold Action while reconnecting
+power, then release it at `RELEASE_ACTION_NOW`. `NS65751-8888N` is a local
+alias for the pinned public [8888 full OTA](https://ftvdb.com/echo/firmware/com.amazon.lidar.android.os/270fd597d6f23bc9ad959ff26fe2710f-13759592580-fire-os-6575-1-ns65751-8888-2026-11-25/).
+The CLI downloads and verifies that release. For another version, use its
+downloaded full `lidar` OTA with `--ota FILE --sha256 EXPECTED_HASH`.
+
+See [RECOVERY.md](RECOVERY.md) for cache repair, the exact BootROM sequence,
+and limitations. The combined `apply` command is not yet device-tested end to
+end; the underlying 8888 recovery steps were tested individually. The
+procedure does not yet support replacing a completely blank eMMC chip.
 
 ## Project layout
 

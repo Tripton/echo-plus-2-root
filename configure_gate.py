@@ -56,6 +56,8 @@ net=/data/lidar-network-adb.conf
 amazon=/data/lidar-amazon-lockdown.conf
 mic=/data/lidar-kiosk-mic-keeper
 buttons=/data/lidar-kiosk-buttons
+mkdir -p /data/misc/wifi /data/user_de/0/org.local.lidar.binderprobe/files
+[ -f "$active" ] || : > "$active"
 test -f "$active" && test -f "$profile"
 test ! -e "$backup" && test ! -e "$policy" && test ! -e "$net" && test ! -e "$amazon"
 if [ "$workers" = 1 ]; then

@@ -1,0 +1,127 @@
+# Echo Plus 2 recovery from an owner dump and a full OTA
+
+This procedure covers an Echo Plus 2 (`lidar`) whose original eMMC still
+reaches BootROM. It uses that Echo's own, verified recovery capture. It does not
+provision a replacement eMMC or RPMB, and it does not install a new preloader.
+The 8888N OTA and root profile were tested on the project device as of
+2026-12-29. A successful firmware flash on another build does not make its
+root patch offsets compatible; `dump` must identify an exact supported profile.
+
+The December 2026 recovery showed that a valid `/cache` ext4 filesystem is
+essential. A zeroed cache partition prevented the Echo from reaching Android;
+creating an empty ext4 filesystem fixed that boot failure. Simply erasing
+`cache` leaves it unmountable.
+
+## Inputs
+
+- A capture from `recover-firmware capture`. An older full eMMC dump with
+  `identity.json` and SHA256 chunk sidecars is also accepted.
+- A pinned release name such as `NS65751-8888N`. The CLI downloads the full
+  Amazon `lidar` OTA if needed and checks its SHA256 against the project pin.
+  For an unlisted OTA, provide its path and an independently obtained SHA256.
+- `preloader-from-sram.bin` and the target MEID SHA256 obtained during that
+  owner's BootROM capture.
+- `mtkclient` and the checked loader/payload already used by `capture.py`.
+
+Keep captures private. They contain device identifiers and firmware bytes.
+
+## 1. Capture the current device
+
+Set up the pinned MTKClient as described in the main README. Connect the
+Echo's USB data wires to the host. From the repository root, run:
+
+```sh
+python3 echo_plus2.py recover-firmware capture
+```
+
+Wait for `WAIT_FOR_BOOTROM`, hold **Action**, then reconnect power. Release
+Action after `RELEASE_ACTION_NOW`. The command reads the preloader, both GPT
+copies, misc, and both LK and boot slots into the ignored private directory
+`local/device/recovery-capture`. It does **not** read all 8 GB or modify eMMC.
+The capture report records the eMMC CID and a hash of the device MEID, so a
+later flash can refuse another Echo. Capture while the GPT is still valid;
+this command cannot invent a missing partition table.
+
+The capture does not include personal data or a full backup of `userdata`.
+If the goal is replacement of a completely dead eMMC, a full owner dump,
+BOOT1/BOOT2 and RPMB provisioning need additional work.
+
+## 2. Choose a firmware version
+
+`--release NS65751-8888N` is this project's alias for a pinned, public
+Amazon full OTA. The alias and its download URL/SHA256 are listed in
+[`src/bootstrap/ota.py`](src/bootstrap/ota.py). It is not a value read from
+the Echo. The matching public firmware entry is
+[NS65751/8888 on FTVDB](https://ftvdb.com/echo/firmware/com.amazon.lidar.android.os/270fd597d6f23bc9ad959ff26fe2710f-13759592580-fire-os-6575-1-ns65751-8888-2026-11-25/).
+The CLI downloads the file when needed and checks its pinned SHA256.
+
+For another version, obtain a **full** `lidar` OTA from the firmware catalog,
+then run with `--ota /path/to/update.bin --sha256 EXPECTED_SHA256`. Obtain
+the hash from a trusted source independent of the downloaded file. A release
+can later be added to `KNOWN_RELEASES` in `ota.py` to avoid typing it again.
+
+## 3. Check the offline plan
+
+Run from the repository root on the computer that holds the dump and OTA:
+
+```sh
+python3 echo_plus2.py recover-firmware plan --release NS65751-8888N
+```
+
+Add `--ota /path/to/already-downloaded-update.bin` to use a local copy.
+Add `--dump /path/to/older/full-emmc-readonly` to use an older full dump.
+
+The plan checks the capture hashes (or the relevant full-dump chunk hashes),
+both GPT CRCs and their partition layout, the OTA SHA256, `lidar` full-release metadata,
+destination extent coverage, and image sizes. It prints the selected version
+and exact partition hashes. It performs no device I/O.
+
+## 4. Prepare a fresh cache image if needed
+
+Make this on a Linux host with `mke2fs` if the device's cache superblock is
+missing. The exact cache size is checked against the owner's GPT:
+
+```sh
+truncate -s 33554432 cache-ext4.img
+mke2fs -q -F -t ext4 -b 4096 -I 256 -N 2048 -m 0 \
+  -O none,has_journal,ext_attr,resize_inode,filetype,extent,sparse_super,large_file,uninit_bg \
+  cache-ext4.img
+e2fsck -fn cache-ext4.img
+```
+
+## 5. Flash the same eMMC
+
+Keep the capture and OTA on the USB host. Start `apply` while the Echo is off.
+Hold Action as power is restored so it enters BootROM:
+
+```sh
+python3 echo_plus2.py recover-firmware apply \
+  --release NS65751-8888N \
+  --cache-image cache-ext4.img
+```
+
+The normal CLI computes the cache image's SHA256 itself and passes its
+private directory and pinned MTKClient to the recovery module. The preloader
+and MEID hash default to the files just captured. `--cache-image` may be
+omitted when cache already contains a valid ext4 superblock; if the
+superblock is missing, `apply` stops before writing until an image is supplied.
+
+The command refuses another CID, another backup GPT, an undecodable slot
+record, or an incompatible cache image before writing. It restores only the
+first 34 sectors of the primary GPT if they differ from the dump, writes
+`lk`, `boot`, `system`, and the matching `tee` to the inactive slot, verifies
+each partition, repairs cache only when its ext4 superblock is missing, then
+switches the slot in `misc`. `--no-flip` stages the images without activation.
+This writes only the required partition ranges, not the entire 8 GB eMMC.
+
+## 6. Boot and verify
+
+After the command, release Action and cold boot. If the device stops in
+Fastboot, `fastboot continue` resumes it. Once Android has started, use the
+normal factory-reset buttons if a clean user setup is desired. The tool does
+not erase `userdata` or `persist`.
+
+This `apply` command is derived from the verified manual recovery steps, but
+has not itself been executed end to end on a device. Run `plan` and review
+its output before any flash. A blank eMMC remains unsupported: BOOT1/BOOT2,
+RPMB and device-specific provisioning need separate validation.

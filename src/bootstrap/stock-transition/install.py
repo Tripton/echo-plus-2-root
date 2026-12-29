@@ -7,31 +7,40 @@ recovery from ../run.py, writes ordinary files in /data, then continues into
 signed stock Android and registers the self-signed app with Package Manager.
 It never issues raw eMMC read, write or erase commands.
 
-This source completed an installation and cold-boot root check on the tested
-unit on 2 November 2026. Two host-side checks were corrected during that run
-and completed using checked resume commands. A wholly uninterrupted pass
-through the final guide remains to be tested.
+The NS6575/8338N slot-A path completed a cold-boot root check on
+2 November 2026; NS65751/8888N slot A did so on 29 December 2026.
+Other exact-image paths need device validation.
 """
 
 import argparse
 import hashlib
+import json
 import re
+import secrets
 import shutil
 import subprocess
 import tempfile
 import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
+import sys
 
-from build import (INPUTS, OUTPUTS, POLICY_LOADER_RUNTIME_SHA256,
-                   SWITCHROOT_RUNTIME_SHA256, policy_runtime_sha256,
-                   switchroot_runtime_sha256)
+from build import (INPUTS, NS65741_8149N_INPUTS, NS6575_8888N_INPUTS, OUTPUTS,
+                   POLICY_LOADER_RUNTIME_SHA256,
+                   NS65741_8149N_POLICY_LOADER_RUNTIME_SHA256,
+                   check_captured, check_switchroot_elf, patch_mtp_usb,
+                   policy_runtime_sha256,
+                   replace_once, TCP_ADB_ON, TCP_ADB_OFF,
+                   USB_BOOT_CONFIG, USB_DISABLE_ACTION,
+                   USB_TRANSITION_ACTION, USB_TRANSITION_CONFIG)
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from firmware_profiles import NS65741_8149N, NS6575_8338N, NS6575_8888N, by_name
 
 
 ROOT = Path(__file__).resolve().parent
 PERSISTENCE = ROOT.parents[1] / "persistence"
 PACKAGE = "org.local.lidar.binderprobe"
-FINGERPRINT = "Amazon/lidar/lidar:6.0/NS6575/8338N:user/amz-p,release-keys"
 PROMPT = b"android:/ # "
 TOYBOX = "/system_root/system/bin/toybox"
 REMOTE = {
@@ -62,7 +71,10 @@ def checked_file(path: Path, size: int, expected_sha: str) -> bytes:
 def command(args: list[str], *, timeout: int = 30) -> str:
     result = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
     if result.returncode:
-        raise RuntimeError(f"{Path(args[0]).name} {args[1]} failed: {(result.stdout + result.stderr)[-300:]}")
+        operation = " ".join(args[1:3])
+        detail = (result.stdout + result.stderr).strip()[-500:] or "no output"
+        raise RuntimeError(
+            f"{Path(args[0]).name} {operation} exited {result.returncode}: {detail}")
     return result.stdout.strip()
 
 
@@ -78,41 +90,148 @@ def adb_bytes(args: argparse.Namespace, *items: str, timeout: int = 30) -> bytes
     return result.stdout
 
 
-def adb_usb_serial(args: argparse.Namespace) -> str:
+TRANSIENT_ADB_ERRORS = (
+    "no devices/emulators found",
+    "device offline",
+    "device not found",
+    "device still authorizing",
+    "transport error",
+    "protocol fault",
+    "connection reset",
+    "connection closed",
+    "closed",
+)
+
+
+def stock_adb_result(args: argparse.Namespace, *items: str, timeout: int = 30,
+                     retry_seconds: int = 90, binary: bool = False
+                     ) -> subprocess.CompletedProcess:
+    """Run an idempotent stock-ADB operation across brief USB reconnects."""
+    command_line = [str(args.adb), "-d", *items]
+    deadline = time.monotonic() + retry_seconds
+    announced = False
+    while True:
+        returncode = 255
+        try:
+            result = subprocess.run(command_line, capture_output=True,
+                                    text=not binary, timeout=timeout)
+            returncode = result.returncode
+            if result.returncode == 0:
+                return result
+            stdout = (result.stdout.decode("utf-8", "replace") if binary
+                      else result.stdout)
+            stderr = (result.stderr.decode("utf-8", "replace") if binary
+                      else result.stderr)
+            detail = (stdout + stderr).strip()[-500:] or "no output"
+            lowered = detail.lower()
+            transient = (result.returncode == 255 or
+                         any(marker in lowered for marker in TRANSIENT_ADB_ERRORS))
+        except subprocess.TimeoutExpired:
+            detail = f"timed out after {timeout} seconds"
+            transient = True
+        operation = " ".join(items[:3])
+        if not transient:
+            raise RuntimeError(
+                f"adb {operation} exited {returncode}: {detail}")
+        if time.monotonic() >= deadline:
+            raise RuntimeError(
+                f"adb {operation} remained unavailable for {retry_seconds} seconds: {detail}")
+        if not announced:
+            print(f"STOCK_ADB_RETRY: {operation}: {detail}", flush=True)
+            announced = True
+        time.sleep(2)
+
+
+def stock_adb(args: argparse.Namespace, *items: str, timeout: int = 30,
+              retry_seconds: int = 90) -> str:
+    result = stock_adb_result(args, *items, timeout=timeout,
+                              retry_seconds=retry_seconds)
+    return result.stdout.strip()
+
+
+def stock_adb_bytes(args: argparse.Namespace, *items: str, timeout: int = 30,
+                    retry_seconds: int = 90) -> bytes:
+    return stock_adb_result(args, *items, timeout=timeout,
+                            retry_seconds=retry_seconds, binary=True).stdout
+
+
+def kernel_serial_from_cmdline(args: argparse.Namespace) -> str:
     cmdline = adb(args, "shell", "cat /proc/cmdline")
     match = re.search(r"(?:^|\s)androidboot\.serialno=([A-Z0-9]{12,24})(?=\s|$)", cmdline)
     if not match or "androidboot.hardware=mt8167" not in cmdline.split():
         raise RuntimeError("USB Echo kernel identity is missing or differs")
-    serial = match.group(1)
+    return match.group(1)
+
+
+def adb_usb_serial(args: argparse.Namespace) -> str:
+    serial = kernel_serial_from_cmdline(args)
     reported = adb(args, "get-serialno")
-    # The RAM recovery deliberately clears the USB gadget serial, so recent
-    # adb clients report their "unknown" placeholder instead of an empty
-    # string. That placeholder is not a serial; a genuinely different serial
-    # from another connected device must still fail this check.
-    if reported and reported != "unknown" and reported != serial:
+    if reported and reported != serial:
         raise RuntimeError("USB ADB and kernel serials differ")
     return serial
 
 
 def local_preflight(args: argparse.Namespace) -> dict[str, bytes]:
     """1. Check the exact image and every file to be sent to the device."""
+    profile = by_name(args.profile)
+    exact_inputs = (INPUTS if profile == NS6575_8338N else
+                    NS65741_8149N_INPUTS if profile == NS65741_8149N else
+                    NS6575_8888N_INPUTS if profile == NS6575_8888N else None)
+    expected_runtime = (POLICY_LOADER_RUNTIME_SHA256 if profile == NS6575_8338N else
+                        NS65741_8149N_POLICY_LOADER_RUNTIME_SHA256
+                        if profile == NS65741_8149N else None)
+    manifest = json.loads((args.built_dir / "manifest.json").read_text())
+    if manifest.get("profile") != profile.name or set(manifest) != {
+            "profile", "inputs", "outputs", "policy_loader_runtime"}:
+        raise RuntimeError("stock transition manifest has another profile or layout")
+    input_paths = {"policy": args.policy, "stock_usb_rc": args.stock_usb_rc,
+                   "generic_usb_rc": args.generic_usb_rc}
+    for name, path in input_paths.items():
+        if exact_inputs is None:
+            check_captured(path.read_bytes(), name)
+        if digest(path.read_bytes()) != manifest["inputs"].get(name):
+            raise RuntimeError(f"stock transition input differs from its build: {name}")
+    if exact_inputs is None:
+        safe = patch_mtp_usb(replace_once(args.stock_usb_rc.read_bytes(),
+                                          TCP_ADB_ON, TCP_ADB_OFF, "stock TCP ADB"))
+        preserve = replace_once(args.generic_usb_rc.read_bytes(),
+                                USB_DISABLE_ACTION, USB_TRANSITION_ACTION,
+                                "transition USB disable action")
+        preserve = replace_once(preserve, USB_BOOT_CONFIG,
+                                USB_TRANSITION_CONFIG, "transition USB boot config")
+        if ((args.built_dir / "safe-usb.rc").read_bytes() != safe or
+                (args.built_dir / "preserve-usb.rc").read_bytes() != preserve):
+            raise RuntimeError("captured USB edits differ from the built RAM copies")
     files = {
-        "policy": checked_file(args.policy, *INPUTS["policy"]),
-        "stock_usb": checked_file(args.stock_usb_rc, *INPUTS["stock_usb_rc"]),
-        "generic_usb": checked_file(args.generic_usb_rc, *INPUTS["generic_usb_rc"]),
-        "safe_usb": checked_file(args.built_dir / "safe-usb.rc", *OUTPUTS["safe-usb.rc"]),
-        "preserve_usb": checked_file(args.built_dir / "preserve-usb.rc", *OUTPUTS["preserve-usb.rc"]),
+        "policy": (checked_file(args.policy, *exact_inputs["policy"])
+                   if exact_inputs else args.policy.read_bytes()),
+        "stock_usb": (checked_file(args.stock_usb_rc, *exact_inputs["stock_usb_rc"])
+                      if exact_inputs else args.stock_usb_rc.read_bytes()),
+        "generic_usb": (checked_file(args.generic_usb_rc, *exact_inputs["generic_usb_rc"])
+                        if exact_inputs else args.generic_usb_rc.read_bytes()),
+        "safe_usb": (checked_file(args.built_dir / "safe-usb.rc", *OUTPUTS["safe-usb.rc"])
+                     if exact_inputs else (args.built_dir / "safe-usb.rc").read_bytes()),
+        "preserve_usb": (checked_file(args.built_dir / "preserve-usb.rc", *OUTPUTS["preserve-usb.rc"])
+                         if exact_inputs else (args.built_dir / "preserve-usb.rc").read_bytes()),
+        "switchroot": check_switchroot_elf((args.built_dir / "switchroot.elf").read_bytes()),
         "helper": checked_file(args.helper, args.helper.stat().st_size, args.helper_sha256),
         "apk": checked_file(args.apk, args.apk.stat().st_size, args.apk_sha256),
     }
     loader = (args.built_dir / "policy-loader.elf").read_bytes()
-    if policy_runtime_sha256(loader) != POLICY_LOADER_RUNTIME_SHA256:
-        raise RuntimeError("policy loader runtime image differs from the tested ELF")
+    if policy_runtime_sha256(loader) != manifest["policy_loader_runtime"] or (
+            expected_runtime is not None and
+            policy_runtime_sha256(loader) != expected_runtime):
+        raise RuntimeError("policy loader runtime image differs from its checked build")
     files["policy_loader"] = loader
-    switchroot = (args.built_dir / "switchroot.elf").read_bytes()
-    if switchroot_runtime_sha256(switchroot) != SWITCHROOT_RUNTIME_SHA256:
-        raise RuntimeError("switchroot runtime image differs from the tested ELF")
-    files["switchroot"] = switchroot
+    if (set(manifest["inputs"]) != set(input_paths) or
+            set(manifest["outputs"]) != {"policy-loader.elf", "switchroot.elf",
+                                         "safe-usb.rc", "preserve-usb.rc"} or
+            any(digest(files[name]) != manifest["outputs"][filename]
+                for filename, name in (("policy-loader.elf", "policy_loader"),
+                                       ("switchroot.elf", "switchroot"),
+                                       ("safe-usb.rc", "safe_usb"),
+                                       ("preserve-usb.rc", "preserve_usb")))):
+        raise RuntimeError("stock transition manifest differs from its files")
     key = args.adb_pubkey.read_bytes()
     if not (200 <= len(key) <= 8192 and key.isascii() and
             b"\x00" not in key and len(key.splitlines()) == 1):
@@ -122,22 +241,26 @@ def local_preflight(args: argparse.Namespace) -> dict[str, bytes]:
     badging = command([str(args.aapt), "dump", "badging", str(args.apk)])
     if not re.search(r"^package: name='org\.local\.lidar\.binderprobe' versionCode='1' versionName='1\.0\.0'", badging, re.M):
         raise RuntimeError("signed APK package or version differs")
-    print("PREFLIGHT_INSTALL_INPUTS_OK: exact 8338N files and signed app", flush=True)
+    print(f"PREFLIGHT_INSTALL_INPUTS_OK: {profile.name} slot {args.slot.upper()} and signed app", flush=True)
     return files
 
 
 def serial_command(port, line: str, *, timeout: int = 8) -> str:
+    marker = f"LIDAR_COMMAND_DONE_{secrets.token_hex(8)}"
     port.reset_input_buffer()
-    port.write(line.encode("ascii") + b"\n")
+    # Clearing received bytes does not clear an unfinished command that the
+    # interactive recovery shell still holds in its line editor.  Ctrl-U
+    # discards that pending line before sending the checked command.
+    port.write(b"\x15" + f"{line}; printf '\\n{marker}\\n'\n".encode("ascii"))
     output = bytearray()
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         output.extend(port.read(4096))
-        if PROMPT in output:
-            break
-    if PROMPT not in output:
-        raise RuntimeError(f"recovery serial prompt absent after {line.split()[0]}")
-    return bytes(output).decode("utf-8", "replace").replace("\r", "")
+        normalized = bytes(output).replace(b"\r", b"")
+        completed = re.search(rb"(?m)^" + marker.encode("ascii") + rb"$", normalized)
+        if completed and PROMPT in normalized[completed.end():]:
+            return normalized.decode("utf-8", "replace")
+    raise RuntimeError(f"recovery serial completion absent after {line.split()[0]}")
 
 
 def serial_checked(port, line: str, label: str, *, timeout: int = 20) -> str:
@@ -152,34 +275,48 @@ def verify_recovery(args: argparse.Namespace, files: dict[str, bytes]):
     import serial
     from serial.tools import list_ports
 
-    if adb(args, "get-state") != "recovery" or adb_usb_serial(args) != args.target_serial:
+    if adb(args, "get-state") != "recovery" or kernel_serial_from_cmdline(args) != args.target_serial:
         raise RuntimeError("USB ADB is not the selected Plus 2 recovery")
     for remote, local in (("/system_root/sepolicy", "policy"),
                           ("/system_root/init.mt8167.usb.rc", "stock_usb"),
                           ("/system_root/init.usb.rc", "generic_usb")):
         if adb_bytes(args, "exec-out", "cat", remote) != files[local]:
             raise RuntimeError(f"live stock input differs: {remote}")
+    profile = by_name(args.profile)
+    fingerprints = []
+    for path in ("/system_root/system/build.prop", "/system_root/build.prop"):
+        try:
+            properties = adb_bytes(args, "exec-out", "cat", path, timeout=10)
+        except RuntimeError:
+            continue
+        fingerprints.extend(re.findall(rb"(?m)^ro\.build\.fingerprint=(.+)$", properties))
+    if not fingerprints or set(fingerprints) != {profile.fingerprint.encode("ascii")}:
+        raise RuntimeError("mounted stock system fingerprint is not the selected boot image")
+    symbols = adb_bytes(args, "exec-out", "cat", "/proc/kallsyms", timeout=20)
+    matches = re.findall(rb"(?m)^([0-9a-f]{16}) [tT] sel_read_enforce$", symbols)
+    if matches != [f"{profile.sel_read_enforce:016x}".encode("ascii")]:
+        raise RuntimeError("running kernel address differs from the selected image")
     ports = [p for p in list_ports.comports() if (p.vid, p.pid) == (0x0E8D, 0x2007)]
     if len(ports) != 1:
         raise RuntimeError("expected exactly one Plus 2 recovery serial port")
     port = serial.Serial(ports[0].device, 115200, timeout=0.2, write_timeout=2)
-    # The gadget's f_acm discards host data until the SET_CONTROL_LINE_STATE
-    # notification with DTR arrives. Linux applies that asynchronously after
-    # open(), so an immediate first command can lose its leading bytes
-    # (observed as an unrelated "not found" reply from the device shell).
-    # Assert the modem lines and let the notification settle first.
+    # Linux applies the ACM control-line notification asynchronously after
+    # open(); wait briefly so the recovery shell receives the first command.
     port.dtr = True
     port.rts = True
     time.sleep(0.3)
     try:
-        if "uid=0(root) gid=0(root)" not in serial_command(port, "id"):
-            raise RuntimeError("temporary recovery shell is not UID 0")
+        identity = serial_command(port, "id")
+        if not re.search(r"(?m)^uid=0(?:\(root\))? gid=0(?:\(root\))?(?:\s|$)", identity):
+            raise RuntimeError(f"temporary recovery shell is not UID 0: {identity[-200:]!r}")
         if args.target_serial not in serial_command(port, "cat /proc/cmdline"):
             raise RuntimeError("recovery cmdline identity differs")
         if "CapEff:\t0000003fffffffff" not in serial_command(port, "cat /proc/1/status"):
             raise RuntimeError("temporary PID 1 lacks the tested capabilities")
         mounts = serial_command(port, "cat /proc/mounts")
-        if "/dev/mmcblk0p13 /system_root ext4 ro," not in mounts or "norecovery" not in mounts:
+        system_partition = 13 if args.slot == "a" else 14
+        if (f"/dev/mmcblk0p{system_partition} /system_root ext4 ro," not in mounts or
+                "norecovery" not in mounts):
             raise RuntimeError("read-only stock system mount differs")
         if " /data " in mounts:
             raise RuntimeError("userdata was unexpectedly mounted before staging")
@@ -209,18 +346,18 @@ def upload_recovery_files(args: argparse.Namespace, files: dict[str, bytes]) -> 
     print("CHECKPOINT_INSTALL_VOLATILE_UPLOADS_OK", flush=True)
 
 
-def load_stock_policy(port) -> None:
+def load_stock_policy(port, policy_size: int, *, force: bool = False) -> None:
     """4. Restore the checked stock policy in recovery RAM before /data."""
     mounts = serial_command(port, "cat /proc/mounts")
     if "selinuxfs /sys/fs/selinux selinuxfs" not in mounts:
         serial_checked(port, "mount -t selinuxfs selinuxfs /sys/fs/selinux", "SELINUX_MOUNT")
-    policy_size = serial_command(port, "cat /sys/fs/selinux/policy | wc -c")
-    if not re.search(r"\b363124\b", policy_size):
+    loaded_size = serial_command(port, "cat /sys/fs/selinux/policy | wc -c")
+    if force or not re.search(rf"\b{policy_size}\b", loaded_size):
         serial_checked(port, f"chmod 0700 {REMOTE['policy_loader']}", "POLICY_CHMOD")
         result = serial_checked(port, REMOTE["policy_loader"], "POLICY_LOAD")
-        if "POLICY_LOAD_SINGLE_WRITE_OK bytes=363124" not in result:
+        if f"POLICY_LOAD_SINGLE_WRITE_OK bytes={policy_size}" not in result:
             raise RuntimeError("stock policy loader did not confirm one write")
-    if not re.search(r"\b363124\b", serial_command(port, "cat /sys/fs/selinux/policy | wc -c")):
+    if not re.search(rf"\b{policy_size}\b", serial_command(port, "cat /sys/fs/selinux/policy | wc -c")):
         raise RuntimeError("loaded stock policy size differs")
     if not re.search(r"(?:^|\n)0\n", serial_command(port, "cat /sys/fs/selinux/enforce; echo")):
         raise RuntimeError("recovery policy is not permissive")
@@ -247,6 +384,23 @@ def require_label(port, path: str, label: str) -> None:
         raise RuntimeError(f"SELinux label differs: {path}")
 
 
+def path_exists(port, path: str) -> bool:
+    """Read one exact existence result without trusting shell output shape."""
+    answer = serial_command(port, f"test -e {path}; echo LIDAR_PATH_EXISTS=$?")
+    if "LIDAR_PATH_EXISTS=0" in answer:
+        return True
+    if "LIDAR_PATH_EXISTS=1" in answer:
+        return False
+    raise RuntimeError(f"could not determine whether path exists: {path}")
+
+
+def require_metadata(port, path: str, owner: str, mode: str) -> None:
+    """Check persisted ownership and mode before reusing a prior stage."""
+    answer = serial_command(port, f"{TOYBOX} stat -c '%u:%g %a' {path}")
+    if f"{owner} {mode}" not in answer.splitlines():
+        raise RuntimeError(f"owner or mode differs: {path}")
+
+
 def stage_userdata(args: argparse.Namespace, port, files: dict[str, bytes]) -> None:
     """5. Commit only the helper and public ADB key as ordinary /data files."""
     created_node = False
@@ -260,8 +414,21 @@ def stage_userdata(args: argparse.Namespace, port, files: dict[str, bytes]) -> N
         mounted = True
         if " /data ext4 rw," not in serial_command(port, "cat /proc/mounts"):
             raise RuntimeError("userdata read-write mount not confirmed")
-        for path in ("/data/x", STAGE_HELPER, FINAL_KEY, STAGE_KEY):
-            serial_checked(port, f"test ! -e {path}", "TARGET_FREE")
+        present = {path: path_exists(port, path)
+                   for path in ("/data/x", STAGE_HELPER, FINAL_KEY, STAGE_KEY)}
+        if present[STAGE_HELPER] or present[STAGE_KEY]:
+            raise RuntimeError("incomplete staged userdata files already exist")
+        if present["/data/x"] or present[FINAL_KEY]:
+            if not present["/data/x"] or not present[FINAL_KEY]:
+                raise RuntimeError("only one committed userdata file exists")
+            readback_data(args, port, FINAL_KEY, digest(files["key"]))
+            readback_data(args, port, "/data/x", args.helper_sha256)
+            require_metadata(port, FINAL_KEY, "1000:2000", "640")
+            require_metadata(port, "/data/x", "0:0", "700")
+            require_label(port, FINAL_KEY, "u:object_r:adb_keys_file:s0")
+            require_label(port, "/data/x", "u:object_r:init_exec:s0")
+            print("CHECKPOINT_INSTALL_USERDATA_ALREADY_STAGED_OK", flush=True)
+            return
         empty_targets_checked = True
         serial_checked(port, f"{TOYBOX} mkdir -p /data/misc/adb", "KEY_DIR")
         serial_checked(port, f"{TOYBOX} chown 1000:2000 /data/misc/adb", "KEY_DIR_OWNER")
@@ -375,10 +542,11 @@ def wait_for_stock(args: argparse.Namespace) -> None:
         time.sleep(2)
     else:
         raise RuntimeError("stock Android Package Manager did not become ready")
-    if adb(args, "shell", "getprop", "ro.build.fingerprint") != FINGERPRINT:
+    profile = by_name(args.profile)
+    if stock_adb(args, "shell", "getprop", "ro.build.fingerprint") != profile.fingerprint:
         raise RuntimeError("stock Android fingerprint differs from the checked build")
-    if adb(args, "shell", "getprop", "ro.boot.slot_suffix") != "_a":
-        raise RuntimeError("stock Android is not running the checked boot_a slot")
+    if stock_adb(args, "shell", "getprop", "ro.boot.slot_suffix") != "_" + args.slot:
+        raise RuntimeError("stock Android is not running the selected boot slot")
     print("CHECKPOINT_INSTALL_SIGNED_STOCK_AND_PM_OK", flush=True)
 
 
@@ -386,13 +554,13 @@ def verify_staged_userdata(args: argparse.Namespace, files: dict[str, bytes]) ->
     """Check the files written before stock init in its current mount namespace."""
     helper = "/proc/1/root/data/x"
     key = "/proc/1/root/data/misc/adb/adb_keys"
-    if adb_bytes(args, "exec-out", "cat", helper) != files["helper"]:
+    if stock_adb_bytes(args, "exec-out", "cat", helper) != files["helper"]:
         raise RuntimeError("stock userdata helper differs from the checked binary")
-    if adb_bytes(args, "exec-out", "cat", key) != files["key"]:
+    if stock_adb_bytes(args, "exec-out", "cat", key) != files["key"]:
         raise RuntimeError("stock userdata ADB key differs from this host")
-    if "u:object_r:init_exec:s0" not in adb(args, "shell", "ls", "-Z", helper):
+    if "u:object_r:init_exec:s0" not in stock_adb(args, "shell", "ls", "-Z", helper):
         raise RuntimeError("stock userdata helper label differs")
-    if "u:object_r:adb_keys_file:s0" not in adb(args, "shell", "ls", "-Z", key):
+    if "u:object_r:adb_keys_file:s0" not in stock_adb(args, "shell", "ls", "-Z", key):
         raise RuntimeError("stock userdata ADB key label differs")
     print("CHECKPOINT_INSTALL_STOCK_USERDATA_READBACK_OK", flush=True)
 
@@ -400,7 +568,7 @@ def verify_staged_userdata(args: argparse.Namespace, files: dict[str, bytes]) ->
 def app_stopped_on_disk(args: argparse.Namespace) -> bool:
     """Read Package Manager's saved state through stock init's mount namespace."""
     path = "/proc/1/root/data/system/users/0/package-restrictions.xml"
-    restrictions = ET.fromstring(adb_bytes(args, "exec-out", "cat", path))
+    restrictions = ET.fromstring(stock_adb_bytes(args, "exec-out", "cat", path))
     matches = [entry for entry in restrictions.iter("pkg")
                if entry.get("name") == PACKAGE]
     if len(matches) != 1:
@@ -413,8 +581,8 @@ def activate_app_for_next_boot(args: argparse.Namespace, budget: str,
     """Start the app without exploit flags, then verify durable unstopped state."""
     # ProbeService returns immediately without both exact exploit flags and a
     # boot-receiver source. Starting it clears Android's stopped-package state.
-    result = adb(args, "shell", "am", "startservice", "-n",
-                 f"{PACKAGE}/.ProbeService", timeout=30)
+    result = stock_adb(args, "shell", "am", "startservice", "-n",
+                       f"{PACKAGE}/.ProbeService", timeout=30)
     if "Starting service:" not in result or "Error:" in result:
         raise RuntimeError("no-op app activation failed: " + result)
     deadline = time.monotonic() + 60
@@ -422,13 +590,13 @@ def activate_app_for_next_boot(args: argparse.Namespace, budget: str,
         if time.monotonic() >= deadline:
             raise RuntimeError("installed app remained stopped on disk")
         time.sleep(2)
-    adb(args, "shell", "sync")
+    stock_adb(args, "shell", "sync")
     if app_stopped_on_disk(args):
         raise RuntimeError("installed app reverted to stopped after sync")
-    status = adb(args, "shell", "dumpsys", "package", PACKAGE, timeout=40)
+    status = stock_adb(args, "shell", "dumpsys", "package", PACKAGE, timeout=40)
     if not re.search(r"User 0:.*installed=true.*stopped=false", status):
         raise RuntimeError("saved and live package states disagree")
-    if adb_bytes(args, "exec-out", "cat", budget) != expected_budget:
+    if stock_adb_bytes(args, "exec-out", "cat", budget) != expected_budget:
         raise RuntimeError("no-op activation changed the root-attempt budget")
     print("CHECKPOINT_INSTALL_APP_ACTIVE_ON_DISK_OK", flush=True)
 
@@ -436,15 +604,27 @@ def activate_app_for_next_boot(args: argparse.Namespace, budget: str,
 def install_and_arm_app(args: argparse.Namespace, files: dict[str, bytes]) -> None:
     """8. Register the signed APK and allow ten attempts on separate boots."""
     # This is an initial install, never an upgrade of an app-controlled tree.
-    installed = adb(args, "shell", "pm", "list", "packages", PACKAGE).splitlines()
+    installed = stock_adb(args, "shell", "pm", "list", "packages", PACKAGE).splitlines()
     if f"package:{PACKAGE}" not in installed:
-        result = adb(args, "install", str(args.apk), timeout=120)
-        if "Success" not in result:
-            raise RuntimeError("Package Manager did not confirm the app install")
-    paths = adb(args, "shell", "pm", "path", PACKAGE).splitlines()
+        # Android 6's streaming install path aborts on this build. The classic
+        # push-then-install transport has been observed to complete normally.
+        try:
+            result = adb(args, "install", "--no-streaming", str(args.apk), timeout=120)
+        except RuntimeError as error:
+            # The host can lose the final ADB response after Package Manager
+            # committed the install. Verify the durable result before failing.
+            installed = stock_adb(args, "shell", "pm", "list", "packages",
+                                  PACKAGE).splitlines()
+            if f"package:{PACKAGE}" not in installed:
+                raise error
+            print("CHECKPOINT_INSTALL_PACKAGE_REGISTERED_AFTER_ADB_ERROR", flush=True)
+        else:
+            if "Success" not in result:
+                raise RuntimeError("Package Manager did not confirm the app install")
+    paths = stock_adb(args, "shell", "pm", "path", PACKAGE).splitlines()
     if len(paths) != 1 or not paths[0].startswith("package:/data/app/"):
         raise RuntimeError("Package Manager path differs after install")
-    details = adb(args, "shell", "dumpsys", "package", PACKAGE, timeout=40)
+    details = stock_adb(args, "shell", "dumpsys", "package", PACKAGE, timeout=40)
     if "versionCode=1 " not in details or "versionName=1.0.0" not in details:
         raise RuntimeError("Package Manager version differs after install")
     # Recovery adbd may retain its old mount namespace. A pull of base.apk
@@ -453,7 +633,7 @@ def install_and_arm_app(args: argparse.Namespace, files: dict[str, bytes]) -> No
     try:
         with tempfile.TemporaryDirectory() as directory:
             local = Path(directory) / "readback.apk"
-            adb(args, "pull", remote_apk, str(local), timeout=60)
+            stock_adb(args, "pull", remote_apk, str(local), timeout=60)
             if digest(local.read_bytes()) != digest(files["apk"]):
                 raise RuntimeError("installed APK readback differs")
         print("CHECKPOINT_INSTALL_APK_READBACK_OK", flush=True)
@@ -467,7 +647,7 @@ def install_and_arm_app(args: argparse.Namespace, files: dict[str, bytes]) -> No
     # with the Package Manager-assigned owner and SELinux MCS label. A fresh
     # install prevents an old app-controlled symlink from redirecting the write.
     # Subsequent boots rearm through the app after UID-0 proof.
-    if adb(args, "shell", "id", "-u") != "0":
+    if stock_adb(args, "shell", "id", "-u") != "0":
         raise RuntimeError("temporary stock ADB no longer has UID 0")
     # Recovery adbd survives the stock-init handoff in its old mount namespace.
     # PID 1's root exposes the live /data that Package Manager just mounted.
@@ -477,49 +657,67 @@ def install_and_arm_app(args: argparse.Namespace, files: dict[str, bytes]) -> No
     files_dir = f"{app_data}/files"
     budget = f"{files_dir}/autoroot_budget_v146"
     staged_budget = budget + ".stage-lidar"
-    owner = adb(args, "shell", "stat", "-c", "%u:%g", app_data)
+    owner = stock_adb(args, "shell", "stat", "-c", "%u:%g", app_data)
     if not re.fullmatch(r"[0-9]+:[0-9]+", owner) or int(owner.split(":")[0]) < 10000:
         raise RuntimeError("Package Manager app-data owner is invalid")
-    label = adb(args, "shell", "ls", "-Zd", app_data).split()[0]
+    label = stock_adb(args, "shell", "ls", "-Zd", app_data).split()[0]
     if not re.fullmatch(r"u:object_r:app_data_file:s0(?::c[0-9]+(?:,c[0-9]+)*)?", label):
         raise RuntimeError("Package Manager app-data SELinux label differs")
     # A broadcast can clear the stopped flag while `am` is still waiting for
     # its result. If the host times out after that point, a resumed install
     # must verify the completed work rather than trying to create it again.
-    armed = adb(args, "shell", f"if test -f {budget} && test ! -L {budget}; then echo yes; fi")
+    armed = stock_adb(args, "shell", f"if test -f {budget} && test ! -L {budget}; then echo yes; fi")
     if armed == "yes":
-        adb(args, "shell", f"test -d {files_dir} && test ! -L {files_dir}")
-        existing_budget = adb_bytes(args, "exec-out", "cat", budget)
-        if (adb(args, "shell", "stat", "-c", "%u:%g:%a", files_dir) != owner + ":700"
-                or adb(args, "shell", "ls", "-Zd", files_dir).split()[0] != label
+        stock_adb(args, "shell", f"test -d {files_dir} && test ! -L {files_dir}")
+        existing_budget = stock_adb_bytes(args, "exec-out", "cat", budget)
+        if (stock_adb(args, "shell", "stat", "-c", "%u:%g:%a", files_dir) != owner + ":700"
+                or stock_adb(args, "shell", "ls", "-Zd", files_dir).split()[0] != label
                 or existing_budget not in {str(value).encode("ascii") for value in range(1, 11)}
-                or adb(args, "shell", "stat", "-c", "%u:%g:%a", budget) != owner + ":600"
-                or adb(args, "shell", "ls", "-Z", budget).split()[0] != label):
+                or stock_adb(args, "shell", "stat", "-c", "%u:%g:%a", budget) != owner + ":600"
+                or stock_adb(args, "shell", "ls", "-Z", budget).split()[0] != label):
             raise RuntimeError("existing root-attempt budget content, owner, mode or label differs")
         activate_app_for_next_boot(args, budget, existing_budget)
         print("CHECKPOINT_INSTALL_APP_ARMED_FOR_STOCK_BOOT_OK: verified existing install", flush=True)
         return
-    adb(args, "shell", f"test ! -e {files_dir} && test ! -L {files_dir}")
-    adb(args, "shell", "mkdir", files_dir)
-    adb(args, "shell", "chown", owner, files_dir)
-    adb(args, "shell", "chmod", "0700", files_dir)
-    adb(args, "shell", "chcon", label, files_dir)
-    if (adb(args, "shell", "stat", "-c", "%u:%g", files_dir) != owner
-            or adb(args, "shell", "ls", "-Zd", files_dir).split()[0] != label):
+    files_state = stock_adb(
+        args, "shell", f"if test -L {files_dir}; then echo symlink; "
+        f"elif test -d {files_dir}; then echo directory; "
+        f"elif test -e {files_dir}; then echo other; else echo absent; fi")
+    if files_state == "absent":
+        stock_adb(args, "shell", "mkdir", "-p", files_dir)
+        stock_adb(args, "shell", "chown", owner, files_dir)
+        stock_adb(args, "shell", "chmod", "0700", files_dir)
+        stock_adb(args, "shell", "chcon", label, files_dir)
+    elif files_state != "directory":
+        raise RuntimeError("app files path is not a directory")
+    if (stock_adb(args, "shell", "stat", "-c", "%u:%g:%a", files_dir) != owner + ":700"
+            or stock_adb(args, "shell", "ls", "-Zd", files_dir).split()[0] != label):
         raise RuntimeError("app files directory owner or SELinux label differs")
-    adb(args, "shell", f"test ! -e {budget} && test ! -L {budget} && test ! -e {staged_budget} && test ! -L {staged_budget}")
-    adb(args, "shell", f"printf 10 > {staged_budget}")
-    adb(args, "shell", "chown", owner, staged_budget)
-    adb(args, "shell", "chmod", "0600", staged_budget)
-    adb(args, "shell", "chcon", label, staged_budget)
-    if (adb_bytes(args, "exec-out", "cat", staged_budget) != b"10"
-            or adb(args, "shell", "stat", "-c", "%u:%g", staged_budget) != owner
-            or adb(args, "shell", "ls", "-Zd", staged_budget).split()[0] != label):
+    budget_state = stock_adb(
+        args, "shell", f"if test -L {budget}; then echo symlink; "
+        f"elif test -e {budget}; then echo present; else echo absent; fi")
+    staged_state = stock_adb(
+        args, "shell", f"if test -L {staged_budget}; then echo symlink; "
+        f"elif test -f {staged_budget}; then echo file; "
+        f"elif test -e {staged_budget}; then echo other; else echo absent; fi")
+    if budget_state != "absent" or staged_state not in ("absent", "file"):
+        raise RuntimeError("root-attempt budget staging paths differ")
+    # Rewriting a prior regular staging file is safe. Its directory, owner and
+    # label were checked above, while a symlink is rejected before redirection.
+    stock_adb(args, "shell", f"printf 10 > {staged_budget}")
+    stock_adb(args, "shell", "chown", owner, staged_budget)
+    stock_adb(args, "shell", "chmod", "0600", staged_budget)
+    stock_adb(args, "shell", "chcon", label, staged_budget)
+    if (stock_adb_bytes(args, "exec-out", "cat", staged_budget) != b"10"
+            or stock_adb(args, "shell", "stat", "-c", "%u:%g:%a", staged_budget) != owner + ":600"
+            or stock_adb(args, "shell", "ls", "-Z", staged_budget).split()[0] != label):
         raise RuntimeError("staged root-attempt budget content, owner or label differs")
-    adb(args, "shell", "mv", staged_budget, budget)
-    if (adb_bytes(args, "exec-out", "cat", budget) != b"10"
-            or adb(args, "shell", "stat", "-c", "%u:%g", budget) != owner
-            or adb(args, "shell", "ls", "-Zd", budget).split()[0] != label):
+    stock_adb(args, "shell", f"if test -f {staged_budget} && test ! -L {staged_budget}; "
+              f"then mv {staged_budget} {budget}; "
+              f"elif test -f {budget} && test ! -L {budget}; then true; else exit 1; fi")
+    if (stock_adb_bytes(args, "exec-out", "cat", budget) != b"10"
+            or stock_adb(args, "shell", "stat", "-c", "%u:%g:%a", budget) != owner + ":600"
+            or stock_adb(args, "shell", "ls", "-Zd", budget).split()[0] != label):
         raise RuntimeError("root-attempt budget content, owner or label differs")
     activate_app_for_next_boot(args, budget, b"10")
     print("CHECKPOINT_INSTALL_APP_ARMED_FOR_STOCK_BOOT_OK", flush=True)
@@ -542,6 +740,8 @@ def main() -> None:
     parser.add_argument("--aapt", default=shutil.which("aapt") or "aapt")
     parser.add_argument("--apksigner", default=shutil.which("apksigner") or "apksigner")
     parser.add_argument("--target-serial", help="private expected USB serial; needed only with --run")
+    parser.add_argument("--profile", required=True, help="selected exact boot-image profile")
+    parser.add_argument("--slot", choices=("a", "b"), required=True)
     parser.add_argument("--run", action="store_true", help="perform persistent /data installation")
     parser.add_argument("--resume-stock", action="store_true",
                         help="finish app installation after a checked stock-init handoff")
@@ -562,7 +762,8 @@ def main() -> None:
         port = verify_recovery(args, files)
         try:
             upload_recovery_files(args, files)
-            load_stock_policy(port)
+            load_stock_policy(port, len(files["policy"]),
+                              force=by_name(args.profile) != NS6575_8338N)
             stage_userdata(args, port, files)
             continue_stock_android(args, port, files)
         finally:

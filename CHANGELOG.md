@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-29
+
+- Verified 8888N slot A RAM boot, cold-boot root and a manual firmware repair on the project Echo Plus 2.
+- Added a guarded owner-capture and full-OTA recovery workflow with offline planning, per-device checks and readback verification. The combined `apply` command still needs an end-to-end device test.
+- Updated the Kiosk and plugin guidance for the tested 8888N installation.
+
+## 2026-11-11
+
+- Refactored the boot and kernel stages for multiple firmware builds and either A or B slot. Added offline-checked profiles for `NS6536/2509N`, `NS6541/2965N` and `NS65741/8149N`. Device tests are still pending.
+- Added `diagnose` to collect early boot images from unsupported firmware for manual offset analysis.
+
 ## 2026-11-10
 
 - Use Kamakiri2 for Linux `dump` and `boot` because Linux rejected the older Kamakiri USB request.

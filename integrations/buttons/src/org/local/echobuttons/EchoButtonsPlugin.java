@@ -4,6 +4,7 @@ package org.local.echobuttons;
 import android.net.Credentials;
 import android.net.LocalServerSocket;
 import android.net.LocalSocket;
+import android.net.LocalSocketAddress;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -32,6 +33,8 @@ public final class EchoButtonsPlugin implements KioskPlugin {
     private Method onKey;
     private int accepted;
     private String last = "waiting";
+    private VolumeButtons volume;
+    private String volumeStatus = "volume waiting";
 
     @Override public synchronized void start(PluginHost newHost, Map<String, Object> settings)
             throws Exception {
@@ -53,7 +56,19 @@ public final class EchoButtonsPlugin implements KioskPlugin {
         listener = new Thread(this::listen, "echo-plus2-button-listener");
         listener.setDaemon(true);
         listener.start();
+        volume = new VolumeButtons(newHost, status -> {
+            volumeStatus = status;
+            report();
+        });
+        volume.setStep(stepSetting(settings));
+        newHost.subscribe("device.volume");
+        volume.start();
         report();
+    }
+
+    private static int stepSetting(Map<String, Object> settings) {
+        Object value = settings == null ? null : settings.get("volumeStep");
+        return value instanceof Number ? ((Number) value).intValue() : 10;
     }
 
     private void listen() {
@@ -95,21 +110,41 @@ public final class EchoButtonsPlugin implements KioskPlugin {
     }
 
     private synchronized void report() {
-        if (host != null) host.status("Buttons: " + accepted + " | " + last, false);
+        if (host != null) host.status("Buttons: " + accepted + " | " + last + " | " + volumeStatus, false);
     }
 
-    @Override public void configure(Map<String, Object> settings) {}
+    @Override public void configure(Map<String, Object> settings) {
+        VolumeButtons current = volume;
+        if (current != null) current.setStep(stepSetting(settings));
+    }
 
     @Override public void execute(String command, Map<String, Object> arguments) {
         throw new IllegalArgumentException("No direct actions");
     }
 
-    @Override public void onEvent(String event, Map<String, Object> payload) {}
+    @Override public void onEvent(String event, Map<String, Object> payload) {
+        VolumeButtons current = volume;
+        if ("ks.device.volume".equals(event) && current != null) current.refresh();
+    }
 
     @Override public synchronized void stop() throws Exception {
         running = false;
+        if (volume != null) volume.stop();
+        volume = null;
         host = null;
+        // LocalServerSocket.close() does not wake a thread blocked in
+        // accept(), and the abstract name stays bound until it returns. A
+        // plugin update then fails with "Address already in use". Wake the
+        // listener with one local connection, let it exit, then close.
+        try (LocalSocket poke = new LocalSocket()) {
+            poke.connect(new LocalSocketAddress(SOCKET));
+        } catch (IOException ignored) {
+            // Nothing is listening any more.
+        }
+        if (listener != null) {
+            listener.interrupt();
+            listener.join(1000);
+        }
         if (server != null) server.close();
-        if (listener != null) listener.interrupt();
     }
 }

@@ -240,17 +240,21 @@ static int gate_kiosk_subnet(char output[32]) {
     return size > 0 && size < 32 ? 0 : -ENOSPC;
 }
 
-static int gate_allow_kiosk_web(void) {
+static int gate_allow_kiosk_lan(void) {
     if (gate_kiosk_uid() <= 0) return 0;
     char subnet[32];
     int result = gate_kiosk_subnet(subnet);
     if (result != 0) return result;
-    const char *const check[] = {GATE_IP4, "-C", "INPUT", "-i", "wlan0",
-        "-s", subnet, "-p", "tcp", "--dport", "2324", "-j", "ACCEPT", NULL};
-    if (gate_run(check) == 0) return 0;
-    const char *const insert[] = {GATE_IP4, "-I", "INPUT", "1", "-i", "wlan0",
-        "-s", subnet, "-p", "tcp", "--dport", "2324", "-j", "ACCEPT", NULL};
-    if (gate_run(insert) != 0 || gate_run(check) != 0) return -EIO;
+    /* Kiosk remote administration and its ESPHome voice satellite API. */
+    const char *const ports[] = {"2324", "6053"};
+    for (size_t i = 0; i < sizeof(ports) / sizeof(ports[0]); ++i) {
+        const char *const check[] = {GATE_IP4, "-C", "INPUT", "-i", "wlan0",
+            "-s", subnet, "-p", "tcp", "--dport", ports[i], "-j", "ACCEPT", NULL};
+        if (gate_run(check) == 0) continue;
+        const char *const insert[] = {GATE_IP4, "-I", "INPUT", "1", "-i", "wlan0",
+            "-s", subnet, "-p", "tcp", "--dport", ports[i], "-j", "ACCEPT", NULL};
+        if (gate_run(insert) != 0 || gate_run(check) != 0) return -EIO;
+    }
     return 0;
 }
 
@@ -428,10 +432,10 @@ static int gate_persist_wifi_off(void) {
         (void)gate_settings_wifi(1);
         return -ENETDOWN;
     }
-    int kiosk_web = gate_allow_kiosk_web();
+    int kiosk_lan = gate_allow_kiosk_lan();
     int log = open(GATE_LOG, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
     if (log >= 0) {
-        dprintf(log, "KIOSK_WEB_LAN port=2324 rc=%d\n", kiosk_web);
+        dprintf(log, "KIOSK_LAN ports=2324,6053 rc=%d\n", kiosk_lan);
         close(log);
     }
     /* A Kiosk web failure must not take down the independent WiFi gate. */
