@@ -137,35 +137,6 @@ a newer build whose boot images or kernel no longer match the root patches.
 The BootROM entry point remains in ROM, but a working root path is not
 guaranteed after an untested update.
 
-### If step 0 stops
-
-- **Missing `/cache` filesystem:** `apply` stops before writing if it cannot
-  find an ext4 superblock. On a Linux host with `mke2fs`, create an empty
-  32 MiB cache image, then repeat `apply` with `--cache-image cache-ext4.img`:
-
-  ```sh
-  truncate -s 33554432 cache-ext4.img
-  mke2fs -q -F -t ext4 -b 4096 -I 256 -N 2048 -m 0 \
-    -O none,has_journal,ext_attr,resize_inode,filetype,extent,sparse_super,large_file,uninit_bg \
-    cache-ext4.img
-  e2fsck -fn cache-ext4.img
-  ```
-
-  The CLI checks the image size against your Echo's GPT. Do not simply erase
-  `/cache`; it needs a valid filesystem.
-- **Existing full eMMC dump:** You can use `--dump /path/to/owner-dump` with
-  `plan` and `apply` instead of a new capture. The dump must belong to this
-  Echo and contain `identity.json` and SHA256 chunk sidecars. For `apply`,
-  also provide `--preloader /path/to/preloader-from-sram.bin` and
-  `--target-meid-sha256 YOUR_CAPTURED_MEID_HASH` if they are not saved in
-  `local/device/`.
-- **Another firmware version:** Supply its full `lidar` OTA with
-  `--ota /path/to/update.bin --sha256 EXPECTED_SHA256`. Obtain the hash
-  independently of that downloaded file. A successful flash does not add
-  the version's root patch offsets to this project.
-- **New or blank eMMC:** This workflow does not provision BOOT1/BOOT2 or RPMB
-  and cannot reconstruct those device-specific contents from the OTA.
-
 ## 1. Get temporary root
 
 Connect USB data and disconnect the Echo's power. Then run:
