@@ -239,7 +239,8 @@ python3 echo_plus2.py recover-firmware apply --release NS65751-8888N
 
 For `capture`, wait for `WAIT_FOR_BOOTROM`, hold Action while reconnecting
 power, then release it at `RELEASE_ACTION_NOW`. `NS65751-8888N` is a local
-alias for the pinned public [8888 full OTA](https://ftvdb.com/echo/firmware/com.amazon.lidar.android.os/270fd597d6f23bc9ad959ff26fe2710f-13759592580-fire-os-6575-1-ns65751-8888-2026-11-25/).
+alias for the pinned public [8888 full OTA download](https://d1s31zyz7dcc2d.cloudfront.net/2026/11/25/3228223f-36ee-4109-9c14-26c2fdd7332b/update-kindle-lidar-NS65751_user_8888_0013759592580.bin)
+([firmware catalog entry](https://ftvdb.com/echo/firmware/com.amazon.lidar.android.os/270fd597d6f23bc9ad959ff26fe2710f-13759592580-fire-os-6575-1-ns65751-8888-2026-11-25/)).
 The CLI downloads and verifies that release. For another version, use its
 downloaded full `lidar` OTA with `--ota FILE --sha256 EXPECTED_HASH`.
 

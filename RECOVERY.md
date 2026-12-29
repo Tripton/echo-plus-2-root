@@ -51,8 +51,9 @@ BOOT1/BOOT2 and RPMB provisioning need additional work.
 `--release NS65751-8888N` is this project's alias for a pinned, public
 Amazon full OTA. The alias and its download URL/SHA256 are listed in
 [`src/bootstrap/ota.py`](src/bootstrap/ota.py). It is not a value read from
-the Echo. The matching public firmware entry is
-[NS65751/8888 on FTVDB](https://ftvdb.com/echo/firmware/com.amazon.lidar.android.os/270fd597d6f23bc9ad959ff26fe2710f-13759592580-fire-os-6575-1-ns65751-8888-2026-11-25/).
+the Echo. The file is available as an [8888 full OTA download](https://d1s31zyz7dcc2d.cloudfront.net/2026/11/25/3228223f-36ee-4109-9c14-26c2fdd7332b/update-kindle-lidar-NS65751_user_8888_0013759592580.bin);
+see also its [FTVDB firmware entry](https://ftvdb.com/echo/firmware/com.amazon.lidar.android.os/270fd597d6f23bc9ad959ff26fe2710f-13759592580-fire-os-6575-1-ns65751-8888-2026-11-25/).
+Its pinned SHA256 is `367bfae2c11f0d602847cc2f2d25a631a1aff0f0e06198920b7452a7a4a8ee76`.
 The CLI downloads the file when needed and checks its pinned SHA256.
 
 For another version, obtain a **full** `lidar` OTA from the firmware catalog,
