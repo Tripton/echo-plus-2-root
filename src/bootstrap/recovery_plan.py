@@ -46,7 +46,7 @@ def read_dump(dump: Path, part: str, offset: int, length: int) -> bytes:
 
 
 def load_capture(dump: Path) -> tuple[dict, bytes, bytes, dict]:
-    """Accept either the legacy full dump or `recover-firmware capture`."""
+    """Accept either the legacy full dump or `update-firmware capture`."""
     if (dump / "capture-report.json").is_file():
         report = json.loads((dump / "capture-report.json").read_text())
         primary = (dump / "gpt-primary-window.bin").read_bytes()

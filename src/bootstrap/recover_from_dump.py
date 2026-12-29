@@ -135,7 +135,7 @@ def apply(args: argparse.Namespace, plan: dict) -> None:
         checked_write(mtk, misc_addr, new_misc, "misc_slot_switch")
         if decode_record(read_twice(mtk, misc_addr, 4096))["active"] != target:
             raise RuntimeError("new active slot differs")
-        print(f"RECOVERY_FLASH_DONE active_slot={target}", flush=True)
+        print(f"FIRMWARE_UPDATE_DONE active_slot={target}", flush=True)
     finally:
         try:
             mtk.port.close()

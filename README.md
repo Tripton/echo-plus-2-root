@@ -4,7 +4,7 @@ Root the **Echo Plus (2nd generation), model L9D29R**. The root procedure was te
 
 **Rooting and wiring can cause data loss or device damage. Proceed at your own risk.** The BootROM entry point is fixed in the chip, but a firmware update can change the preloader, boot images or kernel enough to break this project's RAM handoff or persistent root. If the device still reaches BootROM, the ROM entry point remains available for further research; a working root path is not guaranteed. A factory reset cannot repair damaged firmware or hardware.
 
-The guide has three parts: **get root once**, **keep root**, then optionally **use root** for a custom voice assistant. I directed this research with Codex (GPT-6 Sol), which wrote much of the device-specific code. The [write-up](https://blog.tripton.dev/rooting-an-echo-plus-2-with-ai/) tells that story and explains the exploits. A [short video](https://youtube.com/shorts/v-o031CwLJI) shows the finished voice assistant in use.
+The guide starts with an optional firmware update, then covers **get root once**, **keep root**, and optionally **use root** for a custom voice assistant. I directed this research with Codex (GPT-6 Sol), which wrote much of the device-specific code. The [write-up](https://blog.tripton.dev/rooting-an-echo-plus-2-with-ai/) tells that story and explains the exploits. A [short video](https://youtube.com/shorts/v-o031CwLJI) shows the finished voice assistant in use.
 
 ## Connect the Echo
 
@@ -61,26 +61,58 @@ sudo udevadm control --reload-rules
 sudo udevadm trigger
 ```
 
-## Optional: move to the tested 8888N release first
+## 0. Optional: update to the tested 8888N firmware
 
-If your Echo is already on a supported exact image, you can continue with
-**1. Get temporary root** below without updating it. If you want to move to
-`NS65751/8888N` first, use the [owner-capture and full-OTA procedure](#firmware-recovery-from-an-owner-dump): capture this Echo's boot data, run the
-read-only plan, then flash the inactive slot through BootROM. The CLI downloads
-the pinned [8888 full OTA](https://d1s31zyz7dcc2d.cloudfront.net/2026/11/25/3228223f-36ee-4109-9c14-26c2fdd7332b/update-kindle-lidar-NS65751_user_8888_0013759592580.bin)
-and checks its SHA256. After the updated device boots, start the root guide at
-`dump` so it captures the **new** active firmware and slot.
+If your Echo already has an exact supported firmware image, skip to step 1.
+Otherwise, you can try to install `NS65751/8888N` before rooting. This path
+needs the **original eMMC** with a readable partition table and a USB BootROM
+connection. It cannot initialize a blank replacement chip.
 
-This optional flash path needs the original eMMC, a readable partition table
-and this Echo's own capture. Its combined `apply` command has not yet been
-tested end to end. It writes the inactive slot, so the resulting slot may be
-B; the 8888N root path has been device-tested only on slot A. A different
-preloader can also fail the guarded BootROM checks.
+First, capture this Echo's own boot data. With USB data connected and Echo
+power disconnected, run:
 
-An ordinary Alexa update might reach 8888N, but we have not tested that
-route or a rollback from a later release. It may install a newer build whose
-images or kernel no longer work with the current root profiles. The ROM entry
-point and the firmware-dependent stages are separate concerns.
+```sh
+python3 echo_plus2.py update-firmware capture
+```
+
+At `WAIT_FOR_BOOTROM`, hold Action and reconnect power. Release Action at
+`RELEASE_ACTION_NOW`. Wait for `FIRMWARE_CAPTURE_READY`. This saves a small
+private capture, not an 8 GB dump.
+
+Next, check the plan on your computer. The CLI downloads the pinned
+[8888 full OTA](https://d1s31zyz7dcc2d.cloudfront.net/2026/11/25/3228223f-36ee-4109-9c14-26c2fdd7332b/update-kindle-lidar-NS65751_user_8888_0013759592580.bin)
+if needed, verifies its SHA256 and checks the capture. This command does not
+write to the Echo:
+
+```sh
+python3 echo_plus2.py update-firmware plan --release NS65751-8888N
+```
+
+Check that it reports `NS65751/8888` and finishes without an error. Then
+disconnect Echo power and start the update:
+
+```sh
+python3 echo_plus2.py update-firmware apply --release NS65751-8888N
+```
+
+Repeat the Action-and-power sequence when prompted. Wait for
+`FIRMWARE_UPDATE_DONE active_slot=...`. The command writes and verifies the
+inactive slot, then activates it; it does not overwrite the whole eMMC or
+erase `userdata`. Release Action and cold boot. If the device stops in
+Fastboot, use `fastboot continue`. Once Android boots, proceed to step 1 and
+run `dump` against the **new** active firmware and slot.
+
+The combined `apply` command has not yet been tested end to end, although
+the underlying 8888N repair steps were tested individually. The 8888N root
+path has been device-tested only on slot A; this update may activate slot B.
+A different preloader can also fail the guarded BootROM checks. For an older
+full dump, a damaged cache filesystem, or another OTA, see
+[firmware update details](FIRMWARE.md).
+
+An ordinary Alexa update has not been tested for this guide. It may install
+a newer build whose boot images or kernel no longer match the root patches.
+The BootROM entry point remains in ROM, but a working root path is not
+guaranteed after an untested update.
 
 ## 1. Get temporary root
 
@@ -260,64 +292,6 @@ Wait for `Kiosk Satellite update helper started`, then check **Device → Option
 
 The helper survives a Kiosk app restart and self-update, but stops when the Echo reboots. Run the second command again before the next app update after a device reboot.
 
-## Firmware recovery from an owner dump
-
-Use this path when **your own Echo still enters BootROM**, its original eMMC
-is present, and its partition table can be read. It repairs the inactive slot
-from an official full OTA. It does not initialize a replacement eMMC or recover
-personal data. The combined flash command has not yet been tested end to end;
-its individual 8888 repair steps were tested on the project device.
-
-1. **Capture this Echo once.** Complete the USB wiring and pinned MTKClient
-   setup above. With the Echo powered off, run:
-
-   ```sh
-   python3 echo_plus2.py recover-firmware capture
-   ```
-
-   At `WAIT_FOR_BOOTROM`, hold Action and reconnect power. Release Action at
-   `RELEASE_ACTION_NOW`. Wait for `RECOVERY_CAPTURE_READY`. This saves a small,
-   private owner capture under `local/device/recovery-capture`; it does not
-   dump all 8 GB. If you already have a verified full dump **and this Echo's
-   SRAM preloader and MEID hash**, use `--dump PATH` in the next two commands;
-   see the [full-dump inputs](RECOVERY.md#inputs) for the other flags.
-
-2. **Check the 8888 plan before touching the firmware.** The CLI downloads
-   the pinned 8888 full OTA if needed, verifies its SHA256 and checks the
-   capture and partition layout. This step performs no device writes:
-
-   ```sh
-   python3 echo_plus2.py recover-firmware plan --release NS65751-8888N
-   ```
-
-   Check that the printed version is `NS65751/8888` and the plan completes
-   without an error. Stop if it does not.
-
-3. **Flash the inactive slot.** Power off the Echo, run the command below,
-   then repeat the Action-and-power sequence when prompted. Wait for
-   `RECOVERY_FLASH_DONE active_slot=...` before disconnecting anything:
-
-   ```sh
-   python3 echo_plus2.py recover-firmware apply --release NS65751-8888N
-   ```
-
-   The command verifies each write and changes the active slot only at the
-   end. If it stops because `/cache` has no ext4 filesystem, follow the
-   [cache-image step](RECOVERY.md#4-prepare-a-fresh-cache-image-if-needed)
-   before retrying. It does not overwrite the whole eMMC.
-
-4. **Boot normally.** Release Action and cold boot. If the device stops in
-   Fastboot, `fastboot continue` resumes it. A factory reset is optional for
-   a clean Alexa setup; flashing alone does not erase `userdata`.
-
-`NS65751-8888N` is a local alias for the pinned public
-[8888 full OTA download](https://d1s31zyz7dcc2d.cloudfront.net/2026/11/25/3228223f-36ee-4109-9c14-26c2fdd7332b/update-kindle-lidar-NS65751_user_8888_0013759592580.bin)
-([firmware catalog entry](https://ftvdb.com/echo/firmware/com.amazon.lidar.android.os/270fd597d6f23bc9ad959ff26fe2710f-13759592580-fire-os-6575-1-ns65751-8888-2026-11-25/)).
-For another version, use its downloaded full `lidar` OTA with
-`--ota FILE --sha256 EXPECTED_HASH`. See [RECOVERY.md](RECOVERY.md) for the
-cache repair, full-dump option, safety checks and limitations. Rooting after
-an update still requires an exact firmware profile with verified patch offsets.
-
 ## Community work and remaining cases (2026-12-29)
 
 The merged [Linux LLVM support PR #1](https://github.com/Tripton/echo-plus-2-root/pull/1)
@@ -340,6 +314,7 @@ test; the PR against `main` remains open.
 | Path | Role |
 | --- | --- |
 | `echo_plus2.py`, `configure_gate.py` | Guided root and optional WiFi gate commands |
+| `FIRMWARE.md` | Firmware update details, full-dump option and cache repair |
 | `config.example.toml` | Private WiFi, Kiosk APK, and network ADB settings template |
 | `src/bootstrap/` | Firmware capture and temporary RAM root |
 | `src/bootstrap/stock-transition/` | Return to signed Android and app installation |

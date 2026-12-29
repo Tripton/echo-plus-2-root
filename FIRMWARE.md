@@ -1,4 +1,4 @@
-# Echo Plus 2 recovery from an owner dump and a full OTA
+# Echo Plus 2 firmware update details
 
 This procedure covers an Echo Plus 2 (`lidar`) whose original eMMC still
 reaches BootROM. It uses that Echo's own, verified recovery capture. It does not
@@ -26,7 +26,7 @@ the OTA. Only `apply` writes to the Echo.
 
 ## Inputs
 
-- A capture from `recover-firmware capture`. An older full eMMC dump with
+- A capture from `update-firmware capture`. An older full eMMC dump with
   `identity.json` and SHA256 chunk sidecars is also accepted.
 - A pinned release name such as `NS65751-8888N`. The CLI downloads the full
   Amazon `lidar` OTA if needed and checks its SHA256 against the project pin.
@@ -43,13 +43,14 @@ Set up the pinned MTKClient as described in the main README. Connect the
 Echo's USB data wires to the host. From the repository root, run:
 
 ```sh
-python3 echo_plus2.py recover-firmware capture
+python3 echo_plus2.py update-firmware capture
 ```
 
 Wait for `WAIT_FOR_BOOTROM`, hold **Action**, then reconnect power. Release
 Action after `RELEASE_ACTION_NOW`. The command reads the preloader, both GPT
 copies, misc, and both LK and boot slots into the ignored private directory
 `local/device/recovery-capture`. It does **not** read all 8 GB or modify eMMC.
+Wait for `FIRMWARE_CAPTURE_READY` before proceeding.
 The capture report records the eMMC CID and a hash of the device MEID, so a
 later flash can refuse another Echo. Capture while the GPT is still valid;
 this command cannot invent a missing partition table.
@@ -78,7 +79,7 @@ can later be added to `KNOWN_RELEASES` in `ota.py` to avoid typing it again.
 Run from the repository root on the computer that holds the dump and OTA:
 
 ```sh
-python3 echo_plus2.py recover-firmware plan --release NS65751-8888N
+python3 echo_plus2.py update-firmware plan --release NS65751-8888N
 ```
 
 Add `--ota /path/to/already-downloaded-update.bin` to use a local copy.
@@ -109,7 +110,7 @@ At `WAIT_FOR_BOOTROM`, hold Action and reconnect power; release it at
 `RELEASE_ACTION_NOW`:
 
 ```sh
-python3 echo_plus2.py recover-firmware apply \
+python3 echo_plus2.py update-firmware apply \
   --release NS65751-8888N \
   --cache-image cache-ext4.img
 ```
@@ -138,6 +139,7 @@ After the command, release Action and cold boot. If the device stops in
 Fastboot, `fastboot continue` resumes it. Once Android has started, use the
 normal factory-reset buttons if a clean user setup is desired. The tool does
 not erase `userdata` or `persist`.
+The successful write ends with `FIRMWARE_UPDATE_DONE active_slot=...`.
 
 This `apply` command is derived from the verified manual recovery steps, but
 has not itself been executed end to end on a device. Run `plan` and review

@@ -873,7 +873,8 @@ def main() -> None:
     slot_parser.add_argument("action", choices=("show", "set"))
     slot_parser.add_argument("slot", nargs="?", choices=("a", "b"))
     recovery_parser = commands.add_parser(
-        "recover-firmware", help="plan or apply a full lidar OTA using this Echo's verified eMMC dump")
+        "update-firmware", aliases=["recover-firmware"],
+        help="capture this Echo, plan a full lidar OTA, then update the inactive slot")
     recovery_parser.add_argument("action", choices=("capture", "plan", "apply"))
     recovery_parser.add_argument("--dump", type=Path,
                                  help="owner capture or full dump (default: local/device/recovery-capture)")
@@ -902,7 +903,7 @@ def main() -> None:
     commands.add_parser("kiosk-setup", help="start installed Kiosk Satellite and forward its setup page over USB")
     args = parser.parse_args()
     report_source_revision()
-    if args.stage == "recover-firmware":
+    if args.stage in ("update-firmware", "recover-firmware"):
         from ota import KNOWN_RELEASES, download
         dump_path = (args.dump or args.private_dir / "recovery-capture").expanduser().resolve()
         if args.action == "capture":
@@ -929,7 +930,7 @@ def main() -> None:
                 raise RuntimeError("capture belongs to another Echo")
             state["meid_sha256"] = report["meid_sha256"]
             save_state(private, state)
-            print(f"RECOVERY_CAPTURE_READY {dump_path}", flush=True)
+            print(f"FIRMWARE_CAPTURE_READY {dump_path}", flush=True)
             return
         if args.release:
             info = KNOWN_RELEASES.get(args.release)
