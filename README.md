@@ -64,9 +64,11 @@ sudo udevadm trigger
 ## 0. Optional: update to the tested 8888N firmware
 
 If your Echo already has an exact supported firmware image, skip to step 1.
-Otherwise, you can try to install `NS65751/8888N` before rooting. This path
-needs the **original eMMC** with a readable partition table and a USB BootROM
-connection. It cannot initialize a blank replacement chip.
+If it runs another version, updating to `NS65751/8888N` can save you from
+finding patch offsets for that older firmware: the project's 8888N offsets
+are already known. After the update, `dump` checks whether your device really
+matches that exact profile before rooting. This update needs the original
+eMMC with a readable partition table and a USB BootROM connection.
 
 First, capture this Echo's own boot data. With USB data connected and Echo
 power disconnected, run:
@@ -77,7 +79,10 @@ python3 echo_plus2.py update-firmware capture
 
 At `WAIT_FOR_BOOTROM`, hold Action and reconnect power. Release Action at
 `RELEASE_ACTION_NOW`. Wait for `FIRMWARE_CAPTURE_READY`. This saves a small
-private capture, not an 8 GB dump.
+private capture under `local/device/recovery-capture/`, not an 8 GB dump.
+Keep a copy of the **whole directory** somewhere safe before continuing. It
+contains device identifiers and firmware data, so do not publish it or commit
+it to Git. It is not a backup of your personal `userdata`.
 
 Get the [NS65751/8888N firmware](https://ftvdb.com/echo/firmware/com.amazon.lidar.android.os/270fd597d6f23bc9ad959ff26fe2710f-13759592580-fire-os-6575-1-ns65751-8888-2026-11-25/)
 and save its [full OTA file](https://d1s31zyz7dcc2d.cloudfront.net/2026/11/25/3228223f-36ee-4109-9c14-26c2fdd7332b/update-kindle-lidar-NS65751_user_8888_0013759592580.bin)

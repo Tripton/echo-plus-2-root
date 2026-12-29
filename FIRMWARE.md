@@ -4,8 +4,9 @@ This procedure covers an Echo Plus 2 (`lidar`) whose original eMMC still
 reaches BootROM. It uses that Echo's own, verified recovery capture. It does not
 provision a replacement eMMC or RPMB, and it does not install a new preloader.
 The 8888N OTA and root profile were tested on the project device as of
-2026-12-29. A successful firmware flash on another build does not make its
-root patch offsets compatible; `dump` must identify an exact supported profile.
+2026-12-29. Updating can avoid deriving offsets for an older firmware, but
+the OTA does not replace the preloader and may activate slot B. Run `dump`
+afterward: it must identify an exact supported profile before rooting.
 
 The December 2026 recovery showed that a valid `/cache` ext4 filesystem is
 essential. A zeroed cache partition prevented the Echo from reaching Android;
@@ -35,7 +36,8 @@ or write eMMC. Only `apply` writes to the Echo.
   owner's BootROM capture.
 - `mtkclient` and the checked loader/payload already used by `capture.py`.
 
-Keep captures private. They contain device identifiers and firmware bytes.
+Keep a second copy of the complete capture directory somewhere safe. Captures
+contain device identifiers and firmware bytes; do not publish them.
 
 ## 1. Capture the current device
 
