@@ -79,7 +79,8 @@ At `WAIT_FOR_BOOTROM`, hold Action and reconnect power. Release Action at
 `RELEASE_ACTION_NOW`. Wait for `FIRMWARE_CAPTURE_READY`. This saves a small
 private capture, not an 8 GB dump.
 
-Download the [8888 full OTA](https://d1s31zyz7dcc2d.cloudfront.net/2026/11/25/3228223f-36ee-4109-9c14-26c2fdd7332b/update-kindle-lidar-NS65751_user_8888_0013759592580.bin)
+We found this release in the [FTVDB firmware catalog](https://ftvdb.com/echo/firmware/com.amazon.lidar.android.os/270fd597d6f23bc9ad959ff26fe2710f-13759592580-fire-os-6575-1-ns65751-8888-2026-11-25/).
+Download its [8888 full OTA from Amazon CloudFront](https://d1s31zyz7dcc2d.cloudfront.net/2026/11/25/3228223f-36ee-4109-9c14-26c2fdd7332b/update-kindle-lidar-NS65751_user_8888_0013759592580.bin)
 yourself and keep it in the ignored `local/` directory. You can use a browser
 or these shell commands:
 
