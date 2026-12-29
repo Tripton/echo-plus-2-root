@@ -79,10 +79,9 @@ At `WAIT_FOR_BOOTROM`, hold Action and reconnect power. Release Action at
 `RELEASE_ACTION_NOW`. Wait for `FIRMWARE_CAPTURE_READY`. This saves a small
 private capture, not an 8 GB dump.
 
-We found this release in the [FTVDB firmware catalog](https://ftvdb.com/echo/firmware/com.amazon.lidar.android.os/270fd597d6f23bc9ad959ff26fe2710f-13759592580-fire-os-6575-1-ns65751-8888-2026-11-25/).
-Download its [8888 full OTA from Amazon CloudFront](https://d1s31zyz7dcc2d.cloudfront.net/2026/11/25/3228223f-36ee-4109-9c14-26c2fdd7332b/update-kindle-lidar-NS65751_user_8888_0013759592580.bin)
-yourself and keep it in the ignored `local/` directory. You can use a browser
-or these shell commands:
+Get the [NS65751/8888N firmware](https://ftvdb.com/echo/firmware/com.amazon.lidar.android.os/270fd597d6f23bc9ad959ff26fe2710f-13759592580-fire-os-6575-1-ns65751-8888-2026-11-25/)
+and save its [full OTA file](https://d1s31zyz7dcc2d.cloudfront.net/2026/11/25/3228223f-36ee-4109-9c14-26c2fdd7332b/update-kindle-lidar-NS65751_user_8888_0013759592580.bin)
+as `local/firmware/update-8888.bin`. For example:
 
 ```sh
 mkdir -p local/firmware
@@ -90,8 +89,7 @@ curl -fL -o local/firmware/update-8888.bin \
   'https://d1s31zyz7dcc2d.cloudfront.net/2026/11/25/3228223f-36ee-4109-9c14-26c2fdd7332b/update-kindle-lidar-NS65751_user_8888_0013759592580.bin'
 ```
 
-If you use a browser, save the file at that path or change `--ota` below to
-its actual location.
+If you save it elsewhere, use that path with `--ota` below.
 
 Next, check the plan on your computer. The CLI reads **only that local OTA
 file**, verifies its pinned SHA256 and checks the capture. This command does
