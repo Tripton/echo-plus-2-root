@@ -16,7 +16,6 @@ import time
 from pathlib import Path
 
 from capture import SECTOR, USER_BYTES, WINDOW, local_inputs, parse_gpt, read_twice
-from flash_ota import write_partition_chunked
 from ota import assemble_partition, parse_package
 from recovery_plan import load_capture, make_plan
 from slot_control import bring_up, bound_ep_timeouts, build_switch, decode_record
@@ -44,6 +43,99 @@ def checked_write(mtk, addr: int, data: bytes, label: str) -> None:
     if digest.hexdigest() != sha(data):
         raise RuntimeError(f"{label}: readback differs")
     print(f"WRITE_VERIFIED {label} bytes={len(data)} sha256={digest.hexdigest()}", flush=True)
+
+
+def write_partition_chunked(mtk, lba: int, sector_size: int, size: int,
+                            parsed: dict, payload: bytes, item: str,
+                            chunk_mb: int = 8) -> None:
+    """Write one partition op-by-op at absolute positions, hash as we go.
+
+    Keeps at most one decoded op blob plus one write buffer in memory.
+    Extents are contiguous for every Amazon full OTA seen so far; a gap
+    raises instead of being filled silently, so the hash check below can
+    actually speak for the whole partition.
+    """
+    import hashlib
+    import time as _time
+
+    part = next(p for p in parsed["partitions"] if p["name"] == item)
+    block = 4096
+    base = lba * sector_size  # absolute eMMC offset of this partition
+    hasher = hashlib.sha256()
+    written = 0
+    started = _time.monotonic()
+    chunk = chunk_mb << 20
+    buf = bytearray()
+    buf_addr = None
+
+    def flush():
+        nonlocal buf, buf_addr, written
+        if not buf:
+            return
+        data = bytes(buf)
+        # display=False: mtkclient's own redraw bar assumes a wide
+        # terminal and fights whatever we print here; this bar owns it.
+        if not mtk.daloader.da.writeflash(addr=buf_addr, length=len(data),
+                                          wdata=data, display=False):
+            raise RuntimeError(f"{item}: write rejected at 0x{buf_addr:x}")
+        hasher.update(data)
+        written += len(data)
+        pct = 100 * written / max(1, size)
+        rate = written / max(0.001, _time.monotonic() - started)
+        eta = (size - written) / max(1.0, rate) / 60
+        sys.stdout.write(f"\rSTREAM {item} {pct:5.1f}% "
+                         f"{written / 1e6:7.1f}/{size / 1e6:7.1f} MB "
+                         f"{rate / 1024:6.0f} KB/s eta {eta:4.1f} min")
+        sys.stdout.flush()
+        buf = bytearray()
+        buf_addr = None
+
+    expect_end = part["new_size"]
+    for op in part["ops"]:
+        kind = op["type"]
+        span = sum(count for _, count in op["dst_blocks"]) * block
+        if kind == "REPLACE":
+            at = parsed["blob_base"] + op["data_offset"]
+            blob = payload[at:at + op["data_length"]]
+        elif kind in ("REPLACE_BZ", "REPLACE_XZ", "REPLACE_ZSTD"):
+            from ota import extract_compressed_region
+            blob = extract_compressed_region(payload, parsed["blob_base"] + op["data_offset"],
+                                     op["data_length"])
+        elif kind in ("ZERO", "DISCARD"):
+            blob = b""
+        else:
+            raise ValueError(f"{item}: op {kind} not supported in chunked path")
+        for start, count in op["dst_blocks"]:
+            need = count * block
+            # Absolute eMMC address: the writeflash calls take disk
+            # offsets, not partition-relative ones. Without the base the
+            # whole partition lands at LBA 0 and zeroes the GPT.
+            addr = base + start * block
+            piece = blob[:need]
+            if len(piece) < need:
+                piece += bytes(need - len(piece))  # ZERO/DISCARD or short tail
+            blob = blob[need:] if kind not in ("ZERO", "DISCARD") else blob
+            if buf_addr is None:
+                buf_addr = addr
+            elif addr != buf_addr + len(buf):
+                flush()  # extent discontinuity: flush first
+                buf_addr = addr
+            buf += piece
+            while len(buf) >= chunk:
+                keep = bytearray(buf[chunk:])
+                del buf[chunk:]
+                buf_addr_saved = buf_addr
+                flush()
+                buf = keep
+                buf_addr = buf_addr_saved + chunk
+    flush()
+    print()  # end the in-place bar with a real line
+    if written != expect_end:
+        raise RuntimeError(f"{item}: wrote {written}, expected {expect_end}")
+    expect = part["new_sha256"]
+    if expect and hasher.hexdigest() != expect:
+        raise RuntimeError(f"{item}: streamed hash {hasher.hexdigest()[:16]} != {expect[:16]}")
+    print(f"FLASH_STREAM_OK {item} bytes={written} sha256={hasher.hexdigest()}", flush=True)
 
 
 def apply(args: argparse.Namespace, plan: dict) -> None:
