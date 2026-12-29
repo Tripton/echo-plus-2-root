@@ -2,7 +2,7 @@
 
 Root the **Echo Plus (2nd generation), model L9D29R**. The root procedure was tested on `NS6575/8338N` slot A (device software version `13323244164`, possibly shown with leading zeros in the Alexa app) and `NS65751/8888N` slot A. As of **2026-12-29**, 8888N was the newest release tested on this project device. Exact-image paths for `NS6536/2509N`, `NS6541/2965N` and `NS65741/8149N` are prepared for a first device test. Other releases need their own verified image hashes and patch offsets before the root stages can run. The first stage uses [MTKClient](https://github.com/bkerler/mtkclient)'s Kamakiri or Kamakiri2 BootROM path to start a temporary recovery from RAM. The second installs an app that uses the Binder use-after-free bug **[CVE-2019-2215](https://projectzero.google/2019/11/bad-binder-android-in-wild-exploit.html)** to regain root after an ordinary cold boot. Amazon's signed kernel still boots. This does not install a custom ROM.
 
-**Rooting and wiring can cause data loss or device damage. Proceed at your own risk.** The BootROM entry point is fixed in the chip, so a firmware update cannot remove it. If the device still reaches BootROM, stage 1 offers a way back to temporary root. This does not make the Echo unbrickable, and a factory reset cannot repair damaged firmware or hardware.
+**Rooting and wiring can cause data loss or device damage. Proceed at your own risk.** The BootROM entry point is fixed in the chip, but a firmware update can change the preloader, boot images or kernel enough to break this project's RAM handoff or persistent root. If the device still reaches BootROM, the ROM entry point remains available for further research; a working root path is not guaranteed. A factory reset cannot repair damaged firmware or hardware.
 
 The guide has three parts: **get root once**, **keep root**, then optionally **use root** for a custom voice assistant. I directed this research with Codex (GPT-6 Sol), which wrote much of the device-specific code. The [write-up](https://blog.tripton.dev/rooting-an-echo-plus-2-with-ai/) tells that story and explains the exploits. A [short video](https://youtube.com/shorts/v-o031CwLJI) shows the finished voice assistant in use.
 
@@ -27,7 +27,11 @@ Clone the repository and enter it:
 ```sh
 git clone https://github.com/Tripton/echo-plus-2-root.git
 cd echo-plus-2-root
+git switch fw-8888
 ```
+
+Check out `fw-8888` while following this draft branch; the default `main`
+branch does not yet contain its 8888 recovery commands.
 
 Fetch the exact MTKClient revision. MTKClient uses a separate Python 3.14 environment, which `uv` creates inside the repository's ignored `local/` directory. `uv` downloads Python 3.14 if needed.
 
@@ -56,6 +60,27 @@ echo 'SUBSYSTEM=="tty", ATTRS{idVendor}=="0e8d", ATTRS{idProduct}=="2007", MODE=
 sudo udevadm control --reload-rules
 sudo udevadm trigger
 ```
+
+## Optional: move to the tested 8888N release first
+
+If your Echo is already on a supported exact image, you can continue with
+**1. Get temporary root** below without updating it. If you want to move to
+`NS65751/8888N` first, use the [owner-capture and full-OTA procedure](#firmware-recovery-from-an-owner-dump): capture this Echo's boot data, run the
+read-only plan, then flash the inactive slot through BootROM. The CLI downloads
+the pinned [8888 full OTA](https://d1s31zyz7dcc2d.cloudfront.net/2026/11/25/3228223f-36ee-4109-9c14-26c2fdd7332b/update-kindle-lidar-NS65751_user_8888_0013759592580.bin)
+and checks its SHA256. After the updated device boots, start the root guide at
+`dump` so it captures the **new** active firmware and slot.
+
+This optional flash path needs the original eMMC, a readable partition table
+and this Echo's own capture. Its combined `apply` command has not yet been
+tested end to end. It writes the inactive slot, so the resulting slot may be
+B; the 8888N root path has been device-tested only on slot A. A different
+preloader can also fail the guarded BootROM checks.
+
+An ordinary Alexa update might reach 8888N, but we have not tested that
+route or a rollback from a later release. It may install a newer build whose
+images or kernel no longer work with the current root profiles. The ROM entry
+point and the firmware-dependent stages are separate concerns.
 
 ## 1. Get temporary root
 
@@ -133,7 +158,7 @@ python3 echo_plus2.py verify
 adb -d shell /data/local/tmp/lidar-root-client id
 ```
 
-On my unit, root was available about 1.5 minutes after a software reboot. SELinux remains globally Permissive after the exploit. A firmware update can patch this kernel bug. Temporary root through BootROM (i.e. stage 1) remains available, but would need a physical connection and a new BootROM entry after each boot.
+On my unit, root was available about 1.5 minutes after a software reboot. SELinux remains globally Permissive after the exploit. A firmware update can patch this kernel bug or invalidate the exact-image RAM patches. The BootROM exploit entry point remains in ROM, but restoring temporary root after such an update may require new firmware analysis and a physical USB connection.
 
 The original app allowed only one boot attempt. A stalled boot used it up and left the Echo offline. The app now tries once per boot for up to ten boots, resetting the counter after root succeeds. It cannot restart a hung device on its own.
 
