@@ -296,9 +296,10 @@ an update still requires an exact firmware profile with verified patch offsets.
 ## Community work and remaining cases (2026-12-29)
 
 The merged [Linux LLVM support PR #1](https://github.com/Tripton/echo-plus-2-root/pull/1)
-is inherited from `main`. The files from TRusselo's open
+is inherited from `main`. TRusselo's commits from the open
 [volume-buttons PR #3](https://github.com/Tripton/echo-plus-2-root/pull/3)
-are included in this branch and pass its Java test; the PR itself remains open.
+were merged into `fw-8888` with their original authorship and pass its Java
+test; the PR against `main` remains open.
 
 | Report | Status in this branch |
 | --- | --- |
