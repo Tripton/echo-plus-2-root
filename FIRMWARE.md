@@ -120,6 +120,10 @@ python3 echo_plus2.py update-firmware apply \
   --cache-image cache-ext4.img
 ```
 
+On a slow USB connection, writing and reading back the roughly 1.3 GB
+`system` partition can take an hour or longer. Progress output may pause for
+several minutes. Keep power and USB connected until the final success marker.
+
 The normal CLI computes the cache image's SHA256 itself and passes its
 private directory and pinned MTKClient to the recovery module. The preloader
 and MEID hash default to the files just captured. `--cache-image` may be

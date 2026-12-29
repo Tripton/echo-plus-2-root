@@ -117,7 +117,10 @@ python3 echo_plus2.py update-firmware apply \
   --release NS65751-8888N --ota local/firmware/update-8888.bin
 ```
 
-Repeat the Action-and-power sequence when prompted. Wait for
+Repeat the Action-and-power sequence when prompted. Allow an hour or longer
+on a slow USB connection: the large `system` partition is written and read
+back, and progress messages can be several minutes apart. Keep power and USB
+connected even during quiet periods. Wait for
 `FIRMWARE_UPDATE_DONE active_slot=...`. The command writes and verifies the
 inactive slot, then activates it; it does not overwrite the whole eMMC or
 erase `userdata`. Release Action and cold boot. If the device stops in
