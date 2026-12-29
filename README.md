@@ -183,6 +183,16 @@ The setup command expects a clean, unconfigured WiFi profile and no earlier gate
 
 Open the `http://127.0.0.1:...` address printed by `KIOSK_SETUP_READY` in a browser on the connected computer. Kiosk Satellite runs headless on the Plus 2, so the setup wizard is in that browser. Set an admin password, enter your Home Assistant address and a long-lived access token from **Home Assistant Profile → Security**, and enable Voice Satellite with your preferred wake word and voice pipeline. Enable **Start on boot** in Kiosk's settings; the headless wizard does not set it automatically. In Kiosk's **Settings → ESPHome**, enable ESPHome and keep its standard API port **6053**. Add the discovered device in **Home Assistant → Settings → Devices & services** using the encryption key Kiosk shows. If Home Assistant still has an ESPHome entry from an earlier Kiosk installation, use its name-conflict **Migrate** option to retain existing entities while updating the port and key. The [Kiosk headless guide](https://github.com/jxlarrea/kiosk-satellite/blob/main/docs/echo-dot.md) explains the same browser workflow.
 
+For a local voice stack that exposes an OpenAI-compatible Realtime WebSocket,
+choose **OpenAI Realtime** as Kiosk's voice pipeline and enter that server's
+`ws://<host>:<port>/v1/realtime` endpoint, model alias and API key in Kiosk's
+Realtime settings. For example, a local Speaches gateway can route the model
+alias to a Hermes voice router, with local STT and TTS behind it. The pipeline
+name describes the WebSocket protocol; the configured server determines where
+audio and requests go. Keep the key in Kiosk's private settings, never in this
+repository. Confirm the gateway is healthy before switching the active voice
+pipeline, then test a spoken wake word and response on the Echo.
+
 Before completing Kiosk's wizard, its boot receiver may leave the app idle. Finish the setup before relying on it as a voice satellite after a restart.
 
 On the tested `8888N` Echo, the system clock fell back to an old date after a power cycle. Android's automatic-time setting did not correct it. The local Home Assistant connection worked over HTTP, but HTTPS services may need a separate time-sync solution.
