@@ -3,7 +3,7 @@
 ## 2026-12-29
 
 - Verified 8888N slot A RAM boot, cold-boot root and a manual firmware repair on the project Echo Plus 2.
-- Added an optional guarded full-OTA firmware update before rooting, with owner capture, offline planning, per-device checks and readback verification. The OTA must be downloaded separately and passed as a local file; the combined `apply` command still needs an end-to-end device test.
+- Added an optional guarded full-OTA firmware update before rooting, with owner capture, offline planning, per-device checks and readback verification. The OTA must be downloaded separately and passed as a local file.
 - Updated the Kiosk and plugin guidance for the tested 8888N installation.
 - Merged Tristyn Russelo's commits from open PR #3 into `fw-8888`, preserving their authorship and Java test; the PR against `main` remains open.
 

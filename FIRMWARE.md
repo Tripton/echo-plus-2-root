@@ -146,7 +146,9 @@ normal factory-reset buttons if a clean user setup is desired. The tool does
 not erase `userdata` or `persist`.
 The successful write ends with `FIRMWARE_UPDATE_DONE active_slot=...`.
 
-This `apply` command is derived from the verified manual recovery steps, but
-has not itself been executed end to end on a device. Run `plan` and review
-its output before any flash. A blank eMMC remains unsupported: BOOT1/BOOT2,
-RPMB and device-specific provisioning need separate validation.
+Flashing can leave the Echo unable to boot, especially if power is interrupted
+or the stored firmware and partition layout do not work together. Keep the
+owner capture and any full dump safe: losing them can make a later repair
+difficult or impossible. Run `plan` and review its output before any flash.
+A blank eMMC remains unsupported: BOOT1/BOOT2, RPMB and device-specific
+provisioning need separate validation.

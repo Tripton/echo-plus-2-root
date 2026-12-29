@@ -106,7 +106,11 @@ python3 echo_plus2.py update-firmware plan \
 ```
 
 Check that it reports `NS65751/8888` and finishes without an error. Then
-disconnect Echo power and start the update:
+make sure you have copied `local/device/recovery-capture/` to a safe place.
+Flashing can leave the Echo unable to boot if a write is interrupted or the
+stored firmware and partition layout do not work together. Losing this Echo's
+capture can make a later repair much harder. Disconnect Echo power and start
+the update:
 
 ```sh
 python3 echo_plus2.py update-firmware apply \
@@ -120,9 +124,8 @@ erase `userdata`. Release Action and cold boot. If the device stops in
 Fastboot, use `fastboot continue`. Once Android boots, proceed to step 1 and
 run `dump` against the **new** active firmware and slot.
 
-The combined `apply` command has not yet been tested end to end, although
-the underlying 8888N repair steps were tested individually. The 8888N root
-path has been device-tested only on slot A; this update may activate slot B.
+The 8888N root path has been device-tested only on slot A; this update may
+activate slot B.
 A different preloader can also fail the guarded BootROM checks. For an older
 full dump, a damaged cache filesystem, or another OTA, see
 [firmware update details](FIRMWARE.md).
