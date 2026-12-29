@@ -197,6 +197,15 @@ Before completing Kiosk's wizard, its boot receiver may leave the app idle. Fini
 
 On the tested `8888N` Echo, the system clock fell back to an old date after a power cycle. Android's automatic-time setting did not correct it. The local Home Assistant connection worked over HTTP, but HTTPS services may need a separate time-sync solution.
 
+A community member reported a working clock fix on two `8338N` units in
+[issue #2](https://github.com/Tripton/echo-plus-2-root/issues/2): disable
+Android's captive-portal check with
+`adb shell settings put global captive_portal_mode 0`, and map
+`ntp-g7g.amazon.com` and `kindle-time.amazon.com` in local DNS to a LAN host
+serving NTP (UDP 123) and HTTP (port 80). This lets Fire OS's TimeService
+update `persist.sys.saved_time`. This setup has not yet been tested on the
+project's 8888N device.
+
 If `configure` stopped after `GATE_STAGE_READY`, do not rerun it on the partly configured device. Check the gate with `python3 echo_plus2.py gate-status --config local/config.toml` while the current boot's short Root window is open (use your own config path if different). If that window has closed, the status command cannot confirm Root again until the next ordinary boot. Kiosk's setup page can still be opened without Root:
 
 ```sh
@@ -228,26 +237,77 @@ The helper survives a Kiosk app restart and self-update, but stops when the Echo
 
 ## Firmware recovery from an owner dump
 
-The normal CLI can capture this Echo's current boot data, select a full OTA,
-check a plan, then write the inactive slot:
+Use this path when **your own Echo still enters BootROM**, its original eMMC
+is present, and its partition table can be read. It repairs the inactive slot
+from an official full OTA. It does not initialize a replacement eMMC or recover
+personal data. The combined flash command has not yet been tested end to end;
+its individual 8888 repair steps were tested on the project device.
 
-```sh
-python3 echo_plus2.py recover-firmware capture
-python3 echo_plus2.py recover-firmware plan --release NS65751-8888N
-python3 echo_plus2.py recover-firmware apply --release NS65751-8888N
-```
+1. **Capture this Echo once.** Complete the USB wiring and pinned MTKClient
+   setup above. With the Echo powered off, run:
 
-For `capture`, wait for `WAIT_FOR_BOOTROM`, hold Action while reconnecting
-power, then release it at `RELEASE_ACTION_NOW`. `NS65751-8888N` is a local
-alias for the pinned public [8888 full OTA download](https://d1s31zyz7dcc2d.cloudfront.net/2026/11/25/3228223f-36ee-4109-9c14-26c2fdd7332b/update-kindle-lidar-NS65751_user_8888_0013759592580.bin)
+   ```sh
+   python3 echo_plus2.py recover-firmware capture
+   ```
+
+   At `WAIT_FOR_BOOTROM`, hold Action and reconnect power. Release Action at
+   `RELEASE_ACTION_NOW`. Wait for `RECOVERY_CAPTURE_READY`. This saves a small,
+   private owner capture under `local/device/recovery-capture`; it does not
+   dump all 8 GB. If you already have a verified full dump **and this Echo's
+   SRAM preloader and MEID hash**, use `--dump PATH` in the next two commands;
+   see the [full-dump inputs](RECOVERY.md#inputs) for the other flags.
+
+2. **Check the 8888 plan before touching the firmware.** The CLI downloads
+   the pinned 8888 full OTA if needed, verifies its SHA256 and checks the
+   capture and partition layout. This step performs no device writes:
+
+   ```sh
+   python3 echo_plus2.py recover-firmware plan --release NS65751-8888N
+   ```
+
+   Check that the printed version is `NS65751/8888` and the plan completes
+   without an error. Stop if it does not.
+
+3. **Flash the inactive slot.** Power off the Echo, run the command below,
+   then repeat the Action-and-power sequence when prompted. Wait for
+   `RECOVERY_FLASH_DONE active_slot=...` before disconnecting anything:
+
+   ```sh
+   python3 echo_plus2.py recover-firmware apply --release NS65751-8888N
+   ```
+
+   The command verifies each write and changes the active slot only at the
+   end. If it stops because `/cache` has no ext4 filesystem, follow the
+   [cache-image step](RECOVERY.md#4-prepare-a-fresh-cache-image-if-needed)
+   before retrying. It does not overwrite the whole eMMC.
+
+4. **Boot normally.** Release Action and cold boot. If the device stops in
+   Fastboot, `fastboot continue` resumes it. A factory reset is optional for
+   a clean Alexa setup; flashing alone does not erase `userdata`.
+
+`NS65751-8888N` is a local alias for the pinned public
+[8888 full OTA download](https://d1s31zyz7dcc2d.cloudfront.net/2026/11/25/3228223f-36ee-4109-9c14-26c2fdd7332b/update-kindle-lidar-NS65751_user_8888_0013759592580.bin)
 ([firmware catalog entry](https://ftvdb.com/echo/firmware/com.amazon.lidar.android.os/270fd597d6f23bc9ad959ff26fe2710f-13759592580-fire-os-6575-1-ns65751-8888-2026-11-25/)).
-The CLI downloads and verifies that release. For another version, use its
-downloaded full `lidar` OTA with `--ota FILE --sha256 EXPECTED_HASH`.
+For another version, use its downloaded full `lidar` OTA with
+`--ota FILE --sha256 EXPECTED_HASH`. See [RECOVERY.md](RECOVERY.md) for the
+cache repair, full-dump option, safety checks and limitations. Rooting after
+an update still requires an exact firmware profile with verified patch offsets.
 
-See [RECOVERY.md](RECOVERY.md) for cache repair, the exact BootROM sequence,
-and limitations. The combined `apply` command is not yet device-tested end to
-end; the underlying 8888 recovery steps were tested individually. The
-procedure does not yet support replacing a completely blank eMMC chip.
+## Community work and remaining cases (2026-12-29)
+
+The merged [Linux LLVM support PR #1](https://github.com/Tripton/echo-plus-2-root/pull/1)
+is inherited from `main`. The files from TRusselo's open
+[volume-buttons PR #3](https://github.com/Tripton/echo-plus-2-root/pull/3)
+are included in this branch and pass its Java test; the PR itself remains open.
+
+| Report | Status in this branch |
+| --- | --- |
+| [#2 Volume buttons and mute state](https://github.com/Tripton/echo-plus-2-root/issues/2) | Volume-button code from PR #3 is included. The reported mute-state-after-boot problem is not confirmed fixed. The community clock workaround is documented above. |
+| [#4 Different preloader and damaged boot image](https://github.com/Tripton/echo-plus-2-root/issues/4) | An `NS6536/2509N` exact-image profile exists, but the reporter's boot image does not match it. Their device recovery is not verified by this branch. |
+| [#5 Clean OS partition dumps](https://github.com/Tripton/echo-plus-2-root/issues/5) | No donor dumps are published here. The owner-capture plus official-OTA workflow is an alternative for a readable original eMMC. |
+| [#6 March 2022 mixed firmware](https://github.com/Tripton/echo-plus-2-root/issues/6) | Still lacks an exact tested profile for the reported mixed images. Successful root on another unit in the thread does not establish support for this image set. |
+| [#7 New firmware / failed RAM handoff](https://github.com/Tripton/echo-plus-2-root/issues/7) | 8888N slot A is tested on the project device. The reporter's separate RAM handoff failure remains unverified. |
+| [#9 Speaker pop after playback](https://github.com/Tripton/echo-plus-2-root/issues/9) | Diagnosis is documented in the issue; no fix has been added or tested here. |
 
 ## Project layout
 

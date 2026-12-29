@@ -12,6 +12,18 @@ essential. A zeroed cache partition prevented the Echo from reaching Android;
 creating an empty ext4 filesystem fixed that boot failure. Simply erasing
 `cache` leaves it unmountable.
 
+## First decide which case you have
+
+| Your situation | Next step |
+| --- | --- |
+| Original eMMC reaches BootROM; GPT is readable | Follow the capture, plan and apply steps below. |
+| You already have a verified full dump, SRAM preloader and MEID hash from **this** Echo | Skip capture and pass `--dump /path/to/full-dump` to plan and apply. Provide the preloader and MEID hash to `apply` if they are not in private state. |
+| The eMMC is new or completely blank, or you have no owner capture | Stop. This workflow cannot reconstruct device-specific BOOT1/BOOT2 and RPMB state. |
+
+`capture` is a small owner-specific safety record, not an 8 GB backup. The
+`plan` command does not contact the Echo or write eMMC, though it may download
+the OTA. Only `apply` writes to the Echo.
+
 ## Inputs
 
 - A capture from `recover-firmware capture`. An older full eMMC dump with
@@ -93,7 +105,8 @@ e2fsck -fn cache-ext4.img
 ## 5. Flash the same eMMC
 
 Keep the capture and OTA on the USB host. Start `apply` while the Echo is off.
-Hold Action as power is restored so it enters BootROM:
+At `WAIT_FOR_BOOTROM`, hold Action and reconnect power; release it at
+`RELEASE_ACTION_NOW`:
 
 ```sh
 python3 echo_plus2.py recover-firmware apply \
@@ -106,6 +119,10 @@ private directory and pinned MTKClient to the recovery module. The preloader
 and MEID hash default to the files just captured. `--cache-image` may be
 omitted when cache already contains a valid ext4 superblock; if the
 superblock is missing, `apply` stops before writing until an image is supplied.
+When using a legacy full dump without a recent capture, also pass
+`--preloader /path/to/preloader-from-sram.bin` and
+`--target-meid-sha256 YOUR_CAPTURED_MEID_HASH` if they are not already in
+`local/device` private state.
 
 The command refuses another CID, another backup GPT, an undecodable slot
 record, or an incompatible cache image before writing. It restores only the

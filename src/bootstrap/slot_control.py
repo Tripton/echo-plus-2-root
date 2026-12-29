@@ -202,6 +202,7 @@ def bring_up(args: argparse.Namespace, loader: Path, payload: Path):
     if args.target_meid_sha256 and meid_hash != args.target_meid_sha256:
         raise RuntimeError("connected BootROM is not the captured Echo")
     print("CHECKPOINT_BROM_ID_OK", flush=True)
+    print("RELEASE_ACTION_NOW: BootROM identified", flush=True)
     if any(mtk.config.target_config[name] for name in
            ("sbc", "daa", "memread", "memwrite", "cmdC8")):
         mtk = mtk.bypass_security()

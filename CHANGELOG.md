@@ -5,6 +5,7 @@
 - Verified 8888N slot A RAM boot, cold-boot root and a manual firmware repair on the project Echo Plus 2.
 - Added a guarded owner-capture and full-OTA recovery workflow with offline planning, per-device checks and readback verification. The combined `apply` command still needs an end-to-end device test.
 - Updated the Kiosk and plugin guidance for the tested 8888N installation.
+- Included the volume-button plugin and Java test from TRusselo's open PR #3; the PR remains open and its contributor retains credit.
 
 ## 2026-11-11
 
