@@ -79,20 +79,34 @@ At `WAIT_FOR_BOOTROM`, hold Action and reconnect power. Release Action at
 `RELEASE_ACTION_NOW`. Wait for `FIRMWARE_CAPTURE_READY`. This saves a small
 private capture, not an 8 GB dump.
 
-Next, check the plan on your computer. The CLI downloads the pinned
-[8888 full OTA](https://d1s31zyz7dcc2d.cloudfront.net/2026/11/25/3228223f-36ee-4109-9c14-26c2fdd7332b/update-kindle-lidar-NS65751_user_8888_0013759592580.bin)
-if needed, verifies its SHA256 and checks the capture. This command does not
-write to the Echo:
+Download the [8888 full OTA](https://d1s31zyz7dcc2d.cloudfront.net/2026/11/25/3228223f-36ee-4109-9c14-26c2fdd7332b/update-kindle-lidar-NS65751_user_8888_0013759592580.bin)
+yourself and keep it in the ignored `local/` directory. You can use a browser
+or these shell commands:
 
 ```sh
-python3 echo_plus2.py update-firmware plan --release NS65751-8888N
+mkdir -p local/firmware
+curl -fL -o local/firmware/update-8888.bin \
+  'https://d1s31zyz7dcc2d.cloudfront.net/2026/11/25/3228223f-36ee-4109-9c14-26c2fdd7332b/update-kindle-lidar-NS65751_user_8888_0013759592580.bin'
+```
+
+If you use a browser, save the file at that path or change `--ota` below to
+its actual location.
+
+Next, check the plan on your computer. The CLI reads **only that local OTA
+file**, verifies its pinned SHA256 and checks the capture. This command does
+not access the network or write to the Echo:
+
+```sh
+python3 echo_plus2.py update-firmware plan \
+  --release NS65751-8888N --ota local/firmware/update-8888.bin
 ```
 
 Check that it reports `NS65751/8888` and finishes without an error. Then
 disconnect Echo power and start the update:
 
 ```sh
-python3 echo_plus2.py update-firmware apply --release NS65751-8888N
+python3 echo_plus2.py update-firmware apply \
+  --release NS65751-8888N --ota local/firmware/update-8888.bin
 ```
 
 Repeat the Action-and-power sequence when prompted. Wait for

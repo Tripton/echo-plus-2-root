@@ -1,10 +1,9 @@
-"""Fetch and unpack a pinned Amazon lidar OTA, entirely read-only.
+"""Parse and unpack a locally supplied Amazon lidar OTA, entirely read-only.
 
 The OTA is an Amazon-signed ZIP carrying a ChromeOS-style CrAU delta
 payload. Field numbers here were verified against the real 8888 package;
 unknown protobuf fields are skipped by wire type so minor format growth
-stays harmless. This module never talks to a device and never writes
-outside the requested output directory.
+stays harmless. This module neither downloads the OTA nor talks to a device.
 """
 
 from __future__ import annotations
@@ -13,12 +12,11 @@ import hashlib
 import bz2
 import lzma
 import struct
-import urllib.request
 import zipfile
 from pathlib import Path
 
-# Amazon serves full OTAs from CloudFront without authentication. The URL
-# and digest are pinned so an owner flashes exactly the reviewed bytes.
+# The URL helps owners obtain the OTA themselves. The pinned digest ensures
+# the CLI accepts only the reviewed bytes for this release.
 KNOWN_RELEASES: dict[str, dict[str, str]] = {
     "NS65751-8888N": {
         "version_name": "Fire OS 6575.1 (NS65751/8888N)",
@@ -41,35 +39,6 @@ OP_NAMES = {0: "REPLACE", 1: "REPLACE_BZ", 2: "MOVE", 3: "BSDIFF",
 
 def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
-
-
-def download(release: str, out_dir: Path) -> Path:
-    """Stream the pinned OTA and refuse any byte drift."""
-    info = KNOWN_RELEASES.get(release)
-    if info is None:
-        raise ValueError(f"unknown release {release}; known: {sorted(KNOWN_RELEASES)}")
-    out_dir.mkdir(parents=True, exist_ok=True)
-    dest = out_dir / Path(info["url"]).name
-    if dest.exists():
-        if sha256(dest.read_bytes()) == info["sha256"]:
-            print(f"OTA_PRESENT {dest.name} bytes={dest.stat().st_size}")
-            return dest
-        print("OTA_REDOWNLOAD hash-drift")
-        dest.unlink()
-    print(f"OTA_DOWNLOAD {info['url']}", flush=True)
-    with urllib.request.urlopen(info["url"], timeout=120) as response, \
-            open(dest, "wb") as sink:
-        done = 0
-        while block := response.read(CHUNK):
-            sink.write(block)
-            done += len(block)
-            print(f"OTA_PROGRESS {done}", flush=True)
-    current = sha256(dest.read_bytes())
-    if current != info["sha256"]:
-        dest.unlink()
-        raise ValueError(f"OTA hash mismatch: {current} != {info['sha256']}")
-    print(f"OTA_DOWNLOAD_OK {dest.name} bytes={dest.stat().st_size}")
-    return dest
 
 
 def _varint(buf: bytes, i: int) -> tuple[int, int]:

@@ -21,16 +21,16 @@ creating an empty ext4 filesystem fixed that boot failure. Simply erasing
 | The eMMC is new or completely blank, or you have no owner capture | Stop. This workflow cannot reconstruct device-specific BOOT1/BOOT2 and RPMB state. |
 
 `capture` is a small owner-specific safety record, not an 8 GB backup. The
-`plan` command does not contact the Echo or write eMMC, though it may download
-the OTA. Only `apply` writes to the Echo.
+`plan` reads only local files; it does not download the OTA, contact the Echo
+or write eMMC. Only `apply` writes to the Echo.
 
 ## Inputs
 
 - A capture from `update-firmware capture`. An older full eMMC dump with
   `identity.json` and SHA256 chunk sidecars is also accepted.
-- A pinned release name such as `NS65751-8888N`. The CLI downloads the full
-  Amazon `lidar` OTA if needed and checks its SHA256 against the project pin.
-  For an unlisted OTA, provide its path and an independently obtained SHA256.
+- A local full Amazon `lidar` OTA file. For `NS65751-8888N`, the CLI checks
+  its SHA256 against the project pin. For an unlisted OTA, provide its path
+  and an independently obtained SHA256.
 - `preloader-from-sram.bin` and the target MEID SHA256 obtained during that
   owner's BootROM capture.
 - `mtkclient` and the checked loader/payload already used by `capture.py`.
@@ -67,7 +67,8 @@ Amazon full OTA. The alias and its download URL/SHA256 are listed in
 the Echo. The file is available as an [8888 full OTA download](https://d1s31zyz7dcc2d.cloudfront.net/2026/11/25/3228223f-36ee-4109-9c14-26c2fdd7332b/update-kindle-lidar-NS65751_user_8888_0013759592580.bin);
 see also its [FTVDB firmware entry](https://ftvdb.com/echo/firmware/com.amazon.lidar.android.os/270fd597d6f23bc9ad959ff26fe2710f-13759592580-fire-os-6575-1-ns65751-8888-2026-11-25/).
 Its pinned SHA256 is `367bfae2c11f0d602847cc2f2d25a631a1aff0f0e06198920b7452a7a4a8ee76`.
-The CLI downloads the file when needed and checks its pinned SHA256.
+Download it yourself with a browser or the command in [README step 0](README.md#0-optional-update-to-the-tested-8888n-firmware).
+The CLI never downloads firmware; it checks the local file's SHA256.
 
 For another version, obtain a **full** `lidar` OTA from the firmware catalog,
 then run with `--ota /path/to/update.bin --sha256 EXPECTED_SHA256`. Obtain
@@ -79,11 +80,12 @@ can later be added to `KNOWN_RELEASES` in `ota.py` to avoid typing it again.
 Run from the repository root on the computer that holds the dump and OTA:
 
 ```sh
-python3 echo_plus2.py update-firmware plan --release NS65751-8888N
+python3 echo_plus2.py update-firmware plan \
+  --release NS65751-8888N --ota local/firmware/update-8888.bin
 ```
 
-Add `--ota /path/to/already-downloaded-update.bin` to use a local copy.
-Add `--dump /path/to/older/full-emmc-readonly` to use an older full dump.
+Replace the `--ota` path if you saved the OTA elsewhere. Add
+`--dump /path/to/older/full-emmc-readonly` to use an older full dump.
 
 The plan checks the capture hashes (or the relevant full-dump chunk hashes),
 both GPT CRCs and their partition layout, the OTA SHA256, `lidar` full-release metadata,
@@ -112,6 +114,7 @@ At `WAIT_FOR_BOOTROM`, hold Action and reconnect power; release it at
 ```sh
 python3 echo_plus2.py update-firmware apply \
   --release NS65751-8888N \
+  --ota local/firmware/update-8888.bin \
   --cache-image cache-ext4.img
 ```
 

@@ -880,7 +880,7 @@ def main() -> None:
                                  help="owner capture or full dump (default: local/device/recovery-capture)")
     recovery_parser.add_argument("--release", help="pinned release, e.g. NS65751-8888N")
     recovery_parser.add_argument("--ota", type=Path,
-                                 help="downloaded full lidar OTA; optional with --release")
+                                 help="local full lidar OTA file; required for plan and apply")
     recovery_parser.add_argument("--sha256",
                                  help="expected OTA SHA256; required only for an unlisted OTA")
     recovery_parser.add_argument("--preloader", type=Path,
@@ -904,7 +904,7 @@ def main() -> None:
     args = parser.parse_args()
     report_source_revision()
     if args.stage in ("update-firmware", "recover-firmware"):
-        from ota import KNOWN_RELEASES, download
+        from ota import KNOWN_RELEASES
         dump_path = (args.dump or args.private_dir / "recovery-capture").expanduser().resolve()
         if args.action == "capture":
             private = private_dir(args.private_dir)
@@ -932,6 +932,11 @@ def main() -> None:
             save_state(private, state)
             print(f"FIRMWARE_CAPTURE_READY {dump_path}", flush=True)
             return
+        if not args.ota:
+            parser.error("plan and apply require --ota PATH to a local full lidar OTA file")
+        ota_path = args.ota.expanduser().resolve()
+        if not ota_path.is_file():
+            parser.error(f"OTA file does not exist: {ota_path}")
         if args.release:
             info = KNOWN_RELEASES.get(args.release)
             if info is None:
@@ -939,11 +944,9 @@ def main() -> None:
             if args.sha256 and args.sha256.lower() != info["sha256"]:
                 parser.error("--sha256 differs from pinned release hash")
             expected_hash = info["sha256"]
-            ota_path = args.ota.expanduser().resolve() if args.ota else download(args.release, LOCAL / "firmware")
         else:
-            if not args.ota or not args.sha256:
-                parser.error("supply --release, or both --ota and --sha256 for an unlisted full OTA")
-            ota_path = args.ota.expanduser().resolve()
+            if not args.sha256:
+                parser.error("supply --release, or --sha256 for an unlisted full OTA")
             expected_hash = args.sha256.lower()
         if args.action == "plan":
             from recovery_plan import make_plan
