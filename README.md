@@ -317,23 +317,6 @@ Wait for `Kiosk Satellite update helper started`, then check **Device → Option
 
 The helper survives a Kiosk app restart and self-update, but stops when the Echo reboots. Run the second command again before the next app update after a device reboot.
 
-## Community work and remaining cases (2026-12-29)
-
-The merged [Linux LLVM support PR #1](https://github.com/Tripton/echo-plus-2-root/pull/1)
-is inherited from `main`. TRusselo's commits from the open
-[volume-buttons PR #3](https://github.com/Tripton/echo-plus-2-root/pull/3)
-were merged into `fw-8888` with their original authorship and pass its Java
-test; the PR against `main` remains open.
-
-| Report | Status in this branch |
-| --- | --- |
-| [#2 Volume buttons and mute state](https://github.com/Tripton/echo-plus-2-root/issues/2) | Volume-button code from PR #3 is included. The reported mute-state-after-boot problem is not confirmed fixed. The community clock workaround is documented above. |
-| [#4 Different preloader and damaged boot image](https://github.com/Tripton/echo-plus-2-root/issues/4) | An `NS6536/2509N` exact-image profile exists, but the reporter's boot image does not match it. Their device recovery is not verified by this branch. |
-| [#5 Clean OS partition dumps](https://github.com/Tripton/echo-plus-2-root/issues/5) | No donor dumps are published here. The owner-capture plus official-OTA workflow is an alternative for a readable original eMMC. |
-| [#6 March 2022 mixed firmware](https://github.com/Tripton/echo-plus-2-root/issues/6) | Still lacks an exact tested profile for the reported mixed images. Successful root on another unit in the thread does not establish support for this image set. |
-| [#7 New firmware / failed RAM handoff](https://github.com/Tripton/echo-plus-2-root/issues/7) | 8888N slot A is tested on the project device. The reporter's separate RAM handoff failure remains unverified. |
-| [#9 Speaker pop after playback](https://github.com/Tripton/echo-plus-2-root/issues/9) | Diagnosis is documented in the issue; no fix has been added or tested here. |
-
 ## Project layout
 
 | Path | Role |
@@ -345,6 +328,6 @@ test; the PR against `main` remains open.
 | `src/persistence/` | Binder exploit app and root helper |
 | `integrations/` | Optional Kiosk Satellite plugins for microphone, LEDs, buttons and temperature |
 
-MTKClient credits xyzz for Kamakiri. Maddie Stone and Jann Horn analyzed the Binder bug in [Google Project Zero's write-up](https://projectzero.google/2019/11/bad-binder-android-in-wild-exploit.html). Project-authored source is licensed under [Apache-2.0](LICENSE).
+Community contributions include [Linux LLVM support](https://github.com/Tripton/echo-plus-2-root/pull/1) and [TRusselo's volume-button work](https://github.com/Tripton/echo-plus-2-root/pull/3), with original commit authorship preserved. MTKClient credits xyzz for Kamakiri. Maddie Stone and Jann Horn analyzed the Binder bug in [Google Project Zero's write-up](https://projectzero.google/2019/11/bad-binder-android-in-wild-exploit.html). Project-authored source is licensed under [Apache-2.0](LICENSE).
 
 See the [changelog](CHANGELOG.md) for tested integration updates.
