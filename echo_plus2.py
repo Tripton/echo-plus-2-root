@@ -631,10 +631,29 @@ def recover_root(private: Path) -> None:
     print(outcome + ": power-cycle normally with Action released, then check the new boot", flush=True)
 
 
-def persist(private: Path, tools: dict[str, object], *, resume_stock: bool = False) -> None:
+def stock_handoff_is_running() -> bool:
+    """Detect stock Android even when its ADB transport still says recovery."""
+    try:
+        transport = adb("get-state").strip()
+        if transport == "device":
+            return True
+        if transport == "recovery":
+            return (adb("shell", "getprop sys.boot_completed").strip() == "1" or
+                    bool(adb("shell", "pidof system_server").strip()))
+    except subprocess.CalledProcessError:
+        # The recovery waiter handles a missing ADB transport and Fastboot.
+        pass
+    return False
+
+
+def persist(private: Path, tools: dict[str, object], *, resume_stock: bool | None = None) -> None:
     state = read_state(private)
     if not state.get("usb_serial") or not state.get("recovery_boot_id"):
         raise RuntimeError("Run python3 echo_plus2.py boot first")
+    if resume_stock is None:
+        resume_stock = stock_handoff_is_running()
+        print("PERSIST_MODE: " + ("resume signed stock Android" if resume_stock
+                                   else "temporary recovery"), flush=True)
     # Reuse the recovery started by `boot`. A new BootROM cycle would make a
     # stale install state easy to mistake for the same running device.
     phase("Checking the selected Echo and boot session")
@@ -892,8 +911,8 @@ def main() -> None:
     recovery_parser.add_argument("--no-flip", action="store_true",
                                  help="write inactive slot without activating it")
     persist_parser = commands.add_parser("persist", help="install cold-boot root from the running temporary recovery")
-    persist_parser.add_argument("--resume-stock", action="store_true",
-                                help="finish installation after a checked stock-init handoff")
+    persist_parser.add_argument("--resume-stock", action="store_true", default=None,
+                                help="explicitly resume after a checked stock-init handoff (normally detected automatically)")
     commands.add_parser("verify", help="check root evidence after an ordinary cold boot")
     gate_parser = commands.add_parser("configure", help="optionally install Kiosk Satellite and the early WiFi gate")
     gate_parser.add_argument("--config", type=Path, default=LOCAL / "config.toml")

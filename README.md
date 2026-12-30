@@ -199,6 +199,8 @@ python3 echo_plus2.py persist
 
 For another exact image or slot, use the same `persist` command after `boot`. The installer checks the captured image, stock files, system fingerprint, and selected slot before installation. On later boots, the app checks the firmware fingerprint and, for the new profiles, the kernel version before attempting root. If a check fails, inspect the private captures before retrying. Do not substitute offsets from a nearby firmware build.
 
+If `persist` stops after handing off to stock Android, run the same `persist` command again while that boot is still running. It detects the signed stock session and resumes after checking the saved Echo identity and boot ID.
+
 The first start after a factory reset can take several minutes. Wait for `INSTALL_READY_FOR_COLD_BOOT` before continuing. Keep a backup of `local/device/apk-signing.jks` and `local/device/apk-signing-password.txt`. This installation generates its own signing key; you need the same key to install a later app update without uninstalling it.
 
 When the guide prints `INSTALL_READY_FOR_COLD_BOOT`, disconnect and reconnect the Echo's power **without holding any button** (i.e. normal cold boot). Leave USB data connected and verify the new boot:
