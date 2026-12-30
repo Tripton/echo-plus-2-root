@@ -14,6 +14,7 @@ Other exact-image paths need device validation.
 
 import argparse
 import hashlib
+import io
 import json
 import re
 import secrets
@@ -22,6 +23,7 @@ import subprocess
 import tempfile
 import time
 import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 import sys
 
@@ -59,6 +61,22 @@ FINAL_KEY = "/data/misc/adb/adb_keys"
 
 def digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def same_apk_payload(first: bytes, second: bytes) -> bool:
+    """Accept a previously signed copy only when every non-signature entry matches."""
+    signature = re.compile(r"META-INF/(?:MANIFEST\.MF|[A-Z0-9_-]+\.(?:SF|RSA|DSA|EC))\Z")
+    try:
+        with zipfile.ZipFile(io.BytesIO(first)) as a, zipfile.ZipFile(io.BytesIO(second)) as b:
+            a_names, b_names = a.namelist(), b.namelist()
+            if len(a_names) != len(set(a_names)) or len(b_names) != len(set(b_names)):
+                return False
+            a_payload = {name for name in a_names if not signature.fullmatch(name)}
+            b_payload = {name for name in b_names if not signature.fullmatch(name)}
+            return bool(a_payload) and a_payload == b_payload and all(
+                a.read(name) == b.read(name) for name in a_payload)
+    except (OSError, ValueError, zipfile.BadZipFile):
+        return False
 
 
 def checked_file(path: Path, size: int, expected_sha: str) -> bytes:
@@ -634,9 +652,17 @@ def install_and_arm_app(args: argparse.Namespace, files: dict[str, bytes]) -> No
         with tempfile.TemporaryDirectory() as directory:
             local = Path(directory) / "readback.apk"
             stock_adb(args, "pull", remote_apk, str(local), timeout=60)
-            if digest(local.read_bytes()) != digest(files["apk"]):
-                raise RuntimeError("installed APK readback differs")
-        print("CHECKPOINT_INSTALL_APK_READBACK_OK", flush=True)
+            readback = local.read_bytes()
+            if digest(readback) == digest(files["apk"]):
+                print("CHECKPOINT_INSTALL_APK_READBACK_OK", flush=True)
+            else:
+                # A previous root setup may have installed the same app with
+                # another private signing key. Keep that valid installation;
+                # do not replace its package or app data just to match a new key.
+                command([str(args.apksigner), "verify", "--min-sdk-version", "23", str(local)])
+                if not same_apk_payload(readback, files["apk"]):
+                    raise RuntimeError("installed APK readback differs")
+                print("CHECKPOINT_INSTALL_EXISTING_APK_PAYLOAD_OK", flush=True)
     except RuntimeError as error:
         if "remote object" not in str(error) or "does not exist" not in str(error):
             raise
