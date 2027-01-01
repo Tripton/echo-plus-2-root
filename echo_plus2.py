@@ -910,6 +910,15 @@ def main() -> None:
                                  help="fresh ext4 image if cache has lost its filesystem")
     recovery_parser.add_argument("--no-flip", action="store_true",
                                  help="write inactive slot without activating it")
+    preloader_parser = commands.add_parser(
+        "preloader-upgrade", help="back up BOOT1/BOOT2, then explicitly install the pinned 8888 preloader")
+    preloader_parser.add_argument("action", choices=("backup", "apply"))
+    preloader_parser.add_argument("--dump", type=Path,
+                                  help="owner capture (default: local/device/recovery-capture)")
+    preloader_parser.add_argument("--backup", type=Path,
+                                  help="private BOOT1/BOOT2 backup directory (default: local/device/preloader-backup)")
+    preloader_parser.add_argument("--ota", type=Path,
+                                  help="local full 8888 OTA file; required for apply")
     persist_parser = commands.add_parser("persist", help="install cold-boot root from the running temporary recovery")
     persist_parser.add_argument("--resume-stock", action="store_true", default=None,
                                 help="explicitly resume after a checked stock-init handoff (normally detected automatically)")
@@ -922,6 +931,39 @@ def main() -> None:
     commands.add_parser("kiosk-setup", help="start installed Kiosk Satellite and forward its setup page over USB")
     args = parser.parse_args()
     report_source_revision()
+    if args.stage == "preloader-upgrade":
+        from ota import KNOWN_RELEASES
+        private = private_dir(args.private_dir)
+        dump_path = (args.dump or private / "recovery-capture").expanduser().resolve()
+        backup_path = (args.backup or private / "preloader-backup").expanduser().resolve()
+        if not dump_path.is_relative_to(private) or not backup_path.is_relative_to(private):
+            raise RuntimeError("capture and boot-region backup must remain inside local/device")
+        report_path = dump_path / "capture-report.json"
+        if not report_path.is_file():
+            raise RuntimeError("Run update-firmware capture on this Echo first")
+        report = json.loads(report_path.read_text())
+        meid_hash = report.get("meid_sha256")
+        if not isinstance(meid_hash, str) or not re.fullmatch(r"[0-9a-f]{64}", meid_hash):
+            raise RuntimeError("captured Echo identity is missing")
+        mtk = args.mtkclient_root.expanduser().resolve()
+        python = mtk / ".venv/bin/python"
+        if not python.is_file() or not (mtk / "mtk.py").is_file():
+            raise RuntimeError("Pinned MTKClient is missing")
+        if call("git", "-C", mtk, "rev-parse", "HEAD", capture=True).strip() != MTKCLIENT_COMMIT:
+            raise RuntimeError("MTKClient revision differs from this project's pin")
+        command = [python, ROOT / "src/bootstrap/preloader_upgrade.py", args.action,
+                   "--dump", dump_path, "--backup", backup_path,
+                   "--mtkclient-root", mtk,
+                   "--preloader", dump_path / "preloader-from-sram.bin",
+                   "--target-meid-sha256", meid_hash, "--state-dir", private]
+        if args.action == "apply":
+            if not args.ota:
+                parser.error("preloader-upgrade apply requires --ota PATH")
+            command.extend(("--ota", args.ota.expanduser().resolve(),
+                            "--sha256", KNOWN_RELEASES["NS65751-8888N"]["sha256"]))
+        prompt_cycle()
+        call(*command)
+        return
     if args.stage in ("update-firmware", "recover-firmware"):
         from ota import KNOWN_RELEASES
         dump_path = (args.dump or args.private_dir / "recovery-capture").expanduser().resolve()

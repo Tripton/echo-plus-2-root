@@ -1,6 +1,6 @@
 # Echo Plus 2 Root
 
-Root the **Echo Plus (2nd generation), model L9D29R**. The root procedure was tested on `NS6575/8338N` slot A (device software version `13323244164`, possibly shown with leading zeros in the Alexa app) and `NS65751/8888N` slot A. As of **2026-12-29**, 8888N was the newest release tested on this project device. Exact-image paths for `NS6536/2509N`, `NS6541/2965N` and `NS65741/8149N` are prepared for a first device test. Other releases need their own verified image hashes and patch offsets before the root stages can run. The first stage uses [MTKClient](https://github.com/bkerler/mtkclient)'s Kamakiri or Kamakiri2 BootROM path to start a temporary recovery from RAM. The second installs an app that uses the Binder use-after-free bug **[CVE-2019-2215](https://projectzero.google/2019/11/bad-binder-android-in-wild-exploit.html)** to regain root after an ordinary cold boot. Amazon's signed kernel still boots. This does not install a custom ROM.
+Root the **Echo Plus (2nd generation), model L9D29R**. The root procedure was tested on `NS6575/8338N` slot A (device software version `13323244164`, possibly shown with leading zeros in the Alexa app) and `NS65751/8888N` slots A and B. As of **2026-12-30**, 8888N was the newest release tested on this project device. Exact-image paths for `NS6536/2509N`, `NS6541/2965N` and `NS65741/8149N` are prepared for a first device test. Other releases need their own verified image hashes and patch offsets before the root stages can run. The first stage uses [MTKClient](https://github.com/bkerler/mtkclient)'s Kamakiri or Kamakiri2 BootROM path to start a temporary recovery from RAM. The second installs an app that uses the Binder use-after-free bug **[CVE-2019-2215](https://projectzero.google/2019/11/bad-binder-android-in-wild-exploit.html)** to regain root after an ordinary cold boot. Amazon's signed kernel still boots. This does not install a custom ROM.
 
 **Rooting and wiring can cause data loss or device damage. Proceed at your own risk.** The BootROM entry point is fixed in the chip, but a firmware update can change the preloader, boot images or kernel enough to break this project's RAM handoff or persistent root. If the device still reaches BootROM, the ROM entry point remains available for further research; a working root path is not guaranteed. A factory reset cannot repair damaged firmware or hardware.
 
@@ -127,10 +127,38 @@ erase `userdata`. Release Action and cold boot. If the device stops in
 Fastboot, use `fastboot continue`. Once Android boots, proceed to step 1 and
 run `dump` against the **new** active firmware and slot.
 
-The 8888N root path has been device-tested only on slot A; this update may
-activate slot B.
+The 8888N root path has been device-tested on slots A and B.
 The update does not replace the preloader, so a different preloader can also
 fail the guarded BootROM checks.
+
+### Optional preloader migration for a different installed preloader
+
+The 8888 OTA also contains the signed 2023 preloader used by the tested Echo.
+This separate path is **offline-checked but has not been boot-tested on a 2022
+preloader device**. A failed BOOT1 write can leave the Echo unable to start;
+keep its original BOOT1/BOOT2 backup on another drive. Do not use this path
+unless the normal 8888 update was planned against this Echo's own capture.
+
+Before writing firmware, make a complete boot-region backup in BootROM:
+
+```sh
+python3 echo_plus2.py preloader-upgrade backup
+```
+
+Copy the whole `local/device/preloader-backup/` directory to another drive.
+Then run the normal `update-firmware apply` command above to write and activate
+8888. If its existing preloader cannot start the new slot, return to BootROM
+with Action held. With the original capture and backup still in place, run:
+
+```sh
+python3 echo_plus2.py preloader-upgrade apply --ota local/firmware/update-8888.bin
+```
+
+This reads and checks both live boot regions against the saved backup, writes
+only the pinned 8888 preloader image to BOOT1, and verifies both regions again.
+BOOT2 is never written. Release Action and cold boot only after
+`PRELOADER_UPGRADE_VERIFIED`. The operation does not guarantee that the
+combination will boot; it has not been tested on the March 2022 preloader.
 
 An ordinary Alexa update has not been tested for this guide. It may install
 a newer build whose boot images or kernel no longer match the root patches.
@@ -149,7 +177,7 @@ Keep USB data connected. **Wait until the device search begins.** Then hold **Ac
 
 The command reads the preloader, partition table, and active boot images needed for the next step from your Echo. It checks each image and builds the RAM image. This captures only the files needed for the guide, not a full eMMC backup. The command reads eMMC without changing it. It does **not** start Android or provide ADB yet.
 
-The RAM stage reads the active A/B slot and matches its preloader, LK, and boot image to an exact firmware profile. The slot selects the partitions. The image contents select the patch offsets. `NS6536/2509N`, `NS6541/2965N` and `NS65741/8149N` pass offline build checks for either slot, but still need a device boot test. `NS65751/8888N` completed a RAM boot and root ADB check in slot A; slot B still needs a device test. Use the same `boot` command below for each supported profile. If the active slot changes after `dump`, run `dump` again before `boot`.
+The RAM stage reads the active A/B slot and matches its preloader, LK, and boot image to an exact firmware profile. The slot selects the partitions. The image contents select the patch offsets. `NS6536/2509N`, `NS6541/2965N` and `NS65741/8149N` pass offline build checks for either slot, but still need a device boot test. `NS65751/8888N` completed RAM boot and root ADB checks in slots A and B. Use the same `boot` command below for each supported profile. If the active slot changes after `dump`, run `dump` again before `boot`.
 
 **If your firmware is not recognized:**
 
@@ -177,7 +205,7 @@ Keep the Echo powered on for stage 2. This temporary access disappears at the ne
 
 ## 2. Keep root after a cold boot
 
-**Cold-boot root was verified on `NS6575/8338N` slot A and `NS65751/8888N` slot A.** For `NS6536/2509N`, `NS6541/2965N`, `NS65741/8149N`, or another slot, the installer and kernel targets pass offline checks but have not been run on a device. The installer reads that device's stock system files and checks its build identity, running kernel address, and USB script layout before writing `/data`. A successful experimental RAM boot is not proof of cold-boot root.
+**Cold-boot root was verified on `NS6575/8338N` slot A and `NS65751/8888N` slots A and B.** For `NS6536/2509N`, `NS6541/2965N`, `NS65741/8149N`, or another slot, the installer and kernel targets pass offline checks but have not been run on a device. The installer reads that device's stock system files and checks its build identity, running kernel address, and USB script layout before writing `/data`. A successful experimental RAM boot is not proof of cold-boot root.
 
 To keep root after a normal boot, you need to install the second stage app. It uses CVE-2019-2215 to regain root after a cold boot.
 We use the temporary root session from the previous stage to install a signed app that runs at boot.
@@ -224,7 +252,7 @@ The original app allowed only one boot attempt. A stalled boot used it up and le
 Root is just the entry point for your own applications.
 In my case I wanted a robust local voice assistant. The Echo's microphone and speaker are excellent, but Alexa is not required. The next section explains how to connect WiFi and optionally install Kiosk Satellite for a local voice assistant.
 
-The guided WiFi gate, Amazon lockdown, and Kiosk setup below were tested on `NS6575/8338N` slot A and `NS65751/8888N` slot A. The other exact-image profiles are currently limited to the root stages above.
+The guided WiFi gate, Amazon lockdown, and Kiosk setup below were tested on `NS6575/8338N` slot A and `NS65751/8888N` slots A and B. The other exact-image profiles are currently limited to the root stages above.
 
 ### Customize WiFi and Kiosk Satellite
 

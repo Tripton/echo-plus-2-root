@@ -1,5 +1,10 @@
 # Changelog
 
+## 2027-01-01
+
+- Added separate BOOT1/BOOT2 backup and pinned 8888 preloader upgrade commands. The upgrade verifies the owner's original boot regions before and after writing BOOT1. The write path has only been checked offline and with a simulated DA; a 2022-to-2023 device boot test is pending.
+- Confirmed 8888N slot B RAM boot, cold-boot root and the existing WiFi/Kiosk gate on the project Echo Plus 2.
+
 ## 2026-12-29
 
 - Verified 8888N slot A RAM boot, cold-boot root and a manual firmware repair on the project Echo Plus 2.
