@@ -461,7 +461,7 @@ def mtk_usb_snapshot(root: Path = Path("/sys/bus/usb/devices")) -> tuple[str, ..
     return None
 
 
-def watch_mtk_usb(stop: threading.Event) -> None:
+def watch_mtk_usb(stop: threading.Event, events: list[dict] | None = None) -> None:
     started = time.monotonic()
     previous = None
     while not stop.is_set():
@@ -470,8 +470,11 @@ def watch_mtk_usb(stop: threading.Event) -> None:
             print("USB_TIMELINE_UNAVAILABLE", flush=True)
             return
         if snapshot != previous:
-            print(f"USB_TIMELINE +{time.monotonic() - started:.1f}s "
+            elapsed = round(time.monotonic() - started, 1)
+            print(f"USB_TIMELINE +{elapsed:.1f}s "
                   f"{', '.join(snapshot) if snapshot else 'none'}", flush=True)
+            if events is not None:
+                events.append({"seconds": elapsed, "devices": list(snapshot)})
             previous = snapshot
         stop.wait(0.5)
 
@@ -528,6 +531,48 @@ def save_recovery_file(remote: str, local: Path) -> None:
     print(f"Captured {remote}: {len(result.stdout)} bytes, sha256={sha(local)}", flush=True)
 
 
+def handoff_report(private: Path, state: dict, events: list[dict], reason: str,
+                   built_dir: Path = BOOT_BUILD) -> Path:
+    """Keep a small shareable report of a RAM handoff without firmware bytes."""
+    capture_path = private / "capture-report.json"
+    capture = json.loads(capture_path.read_text()) if capture_path.is_file() else {}
+    files = {
+        "preloader": private / "preloader-from-sram.bin",
+        "lk_a": private / "lk_a.bin",
+        "lk_b": private / "lk_b.bin",
+        "boot_a": private / "boot_a-live.bin",
+        "boot_b": private / "boot_b-live.bin",
+        "misc": private / "misc-window.bin",
+        "preloader_patched": built_dir / "preloader_patched.bin",
+        "lk_bridge": built_dir / "lk_bridge.bin",
+        "fdt_initrd": built_dir / "fdt_initrd.bin",
+        "initramfs_overlay": built_dir / "initramfs_overlay.cpio.gz",
+        "handoff_cave": built_dir / "handoff_cave.bin",
+    }
+    artifacts = {name: {"bytes": path.stat().st_size, "sha256": sha(path)}
+                 for name, path in files.items() if path.is_file()}
+    report = {
+        "schema": 1,
+        "failure": reason,
+        "capture": {key: capture.get(key) for key in
+                    ("user_bytes", "firmware_profile", "preloader_sha256",
+                     "primary_sha256", "backup_sha256")},
+        "selected_profile": state.get("firmware_profile"),
+        "built_profile": ((built_dir / "firmware-profile.txt").read_text().strip()
+                          if (built_dir / "firmware-profile.txt").is_file() else None),
+        "artifacts": artifacts,
+        "usb_timeline": events,
+    }
+    path = private / "handoff-report.json"
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.fchmod(fd, 0o600)
+    with os.fdopen(fd, "w") as stream:
+        json.dump(report, stream, indent=2, sort_keys=True)
+        stream.write("\n")
+    print(f"HANDOFF_REPORT_READY {path}", flush=True)
+    return path
+
+
 def boot(private: Path, tools: dict[str, object], *, resume: bool = False) -> None:
     state = read_state(private)
     if state.get("capture_ready") != "yes" or not state.get("meid_sha256"):
@@ -546,8 +591,10 @@ def boot(private: Path, tools: dict[str, object], *, resume: bool = False) -> No
     if not resume:
         prompt_cycle()
     usb_stop = threading.Event()
-    usb_thread = threading.Thread(target=watch_mtk_usb, args=(usb_stop,), daemon=True)
+    usb_events: list[dict] = []
+    usb_thread = threading.Thread(target=watch_mtk_usb, args=(usb_stop, usb_events), daemon=True)
     usb_thread.start()
+    failure = None
     try:
         if resume:
             phase("Resuming the running USB recovery after an interrupted guide")
@@ -555,9 +602,17 @@ def boot(private: Path, tools: dict[str, object], *, resume: bool = False) -> No
             phase("Starting temporary root from RAM")
             call(*runner, "--run")
         serial = wait_recovery(state.get("usb_serial"))
+    except Exception as error:
+        failure = error
+        raise
     finally:
         usb_stop.set()
         usb_thread.join(timeout=6)
+        if failure is not None:
+            try:
+                handoff_report(private, state, usb_events, str(failure))
+            except Exception as error:
+                print(f"HANDOFF_REPORT_UNAVAILABLE: {error}", flush=True)
     if state.get("usb_serial") and state["usb_serial"] != serial:
         raise RuntimeError("Recovery serial differs from the saved target")
     state["usb_serial"] = serial
@@ -888,6 +943,7 @@ def main() -> None:
     boot_parser.add_argument("--resume", action="store_true",
                              help="adopt the current USB recovery after an interrupted boot command")
     commands.add_parser("recover-root", help="back up and rearm one cold-boot root attempt from USB RAM recovery")
+    commands.add_parser("handoff-report", help="summarize the saved RAM image and capture for remote diagnosis")
     slot_parser = commands.add_parser("slot", help="read or switch the A/B boot slot record via BootROM+DA")
     slot_parser.add_argument("action", choices=("show", "set"))
     slot_parser.add_argument("slot", nargs="?", choices=("a", "b"))
@@ -1055,6 +1111,11 @@ def main() -> None:
               f"Amazon lockdown {'on' if setup.amazon_lockdown else 'off'}", flush=True)
         return
     private = private_dir(args.private_dir)
+    if args.stage == "handoff-report":
+        snapshot = mtk_usb_snapshot()
+        events = [{"seconds": 0.0, "devices": list(snapshot)}] if snapshot is not None else []
+        handoff_report(private, read_state(private), events, "manual snapshot")
+        return
     if args.stage == "verify":
         verify(private)
         return

@@ -203,6 +203,14 @@ adb -d shell
 
 Keep the Echo powered on for stage 2. This temporary access disappears at the next normal boot.
 
+If the RAM recovery does not appear, `boot` writes
+`local/device/handoff-report.json` before stopping. Send that small JSON file
+and the terminal output starting at `CHECKPOINT_BOOTROM_ID_OK` when asking for
+help. The report contains image hashes, the selected slot and USB transitions,
+but no firmware images or raw device identifiers. If `boot` already failed on
+an older checkout, `python3 echo_plus2.py handoff-report` creates the report
+from the saved capture and RAM build without another device reboot.
+
 ## 2. Keep root after a cold boot
 
 **Cold-boot root was verified on `NS6575/8338N` slot A and `NS65751/8888N` slots A and B.** For `NS6536/2509N`, `NS6541/2965N`, `NS65741/8149N`, or another slot, the installer and kernel targets pass offline checks but have not been run on a device. The installer reads that device's stock system files and checks its build identity, running kernel address, and USB script layout before writing `/data`. A successful experimental RAM boot is not proof of cold-boot root.
